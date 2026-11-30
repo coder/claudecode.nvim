@@ -310,8 +310,8 @@ describe("a held selection with the real plugin", function()
       assert.is_nil(selection.state.cursor_at_flush)
     end)
 
-    -- The demotion timer is pending when the buffer becomes the terminal. When it fires it only knows the terminal
-    -- that the provider registered, so it used to take this buffer for an ordinary one and send its cursor.
+    -- The buffer becomes a Claude terminal before the pending demotion fires. The demotion sees the terminal by name,
+    -- returns without sending a cursor, and leaves the held selection alone.
     it("does not send a cursor of the buffer that became the Claude terminal when a demotion is pending", function()
       start({ provider = "none" }, 1000)
       open_file("alpha beta gamma")
