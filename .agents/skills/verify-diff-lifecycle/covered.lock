@@ -1,7 +1,7 @@
 == lua/claudecode/config.lua
 file lua/claudecode/config.lua 3afb1bdeff27bfb6
 == lua/claudecode/cwd.lua
-file lua/claudecode/cwd.lua b034e82c76e8dee4
+file lua/claudecode/cwd.lua 4c81047d31b3595b
 == lua/claudecode/diff.lua
 file lua/claudecode/diff.lua 2b7fd97e91645f00
 block resolve_saved          36fd89d5b97f0173
@@ -172,7 +172,7 @@ file lua/claudecode/server/tcp.lua 610f324845bca7b5
 == lua/claudecode/server/utils.lua
 file lua/claudecode/server/utils.lua 2915ae87b48f04ca
 == lua/claudecode/terminal.lua
-file lua/claudecode/terminal.lua 2cb4a5721335543c
+file lua/claudecode/terminal.lua e0d698185e5906cc
 == lua/claudecode/terminal/external.lua
 file lua/claudecode/terminal/external.lua 067b672c0fbb601d
 == lua/claudecode/terminal/native.lua
