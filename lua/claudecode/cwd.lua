@@ -10,6 +10,32 @@ local function is_directory(path)
   return vim.fn.isdirectory(path) == 1
 end
 
+---Expand a leading `~`, `~/`, `$VAR` or `${VAR}` and leave the rest of the text as written. It never calls
+---`vim.fn.expand`: that runs the text between backticks as a shell command and reads `[`, `{`, `*`, `?` and `\` as
+---patterns, and these paths can come from a buffer name or from git. An unset variable leaves the text unchanged.
+---@param path string
+---@return string
+function M.expand_leading(path)
+  local name, rest = path:match("^%$([%w_]+)(.*)$")
+  if not name then
+    name, rest = path:match("^%${([%w_]+)}(.*)$")
+  end
+  if not name and (path == "~" or path:sub(1, 2) == "~/") then
+    name, rest = "HOME", path:sub(2)
+  end
+  if not name then
+    return path
+  end
+  local value = (vim.env and vim.env[name]) or os.getenv(name)
+  if (value == nil or value == "") and name == "HOME" and vim.loop and vim.loop.os_homedir then
+    value = vim.loop.os_homedir()
+  end
+  if type(value) == "string" and value ~= "" then
+    return value .. rest
+  end
+  return path
+end
+
 ---Normalize and validate a directory path
 ---@param dir string|nil
 ---@return string|nil
@@ -17,17 +43,12 @@ local function normalize_dir(dir)
   if type(dir) ~= "string" or dir == "" then
     return nil
   end
-  -- A directory that exists is taken as written. `vim.fn.expand` reads `[`, `{`, `*`, `?`, `$` and `\` in a name as
-  -- patterns or variables, so it would change the path of a folder that has them, or find none. Text that starts with
-  -- `~` or `$` asks for expansion, as in a shell and in `:cd`, so it goes through `expand` first: `is_directory` does not
-  -- expand, and a stray folder named `~` in Neovim's current folder must not take the place of the home folder.
-  if not dir:match("^[~$]") and is_directory(dir) then
+  -- Text that starts with `~` or `$` asks for expansion, as in a shell and in `:cd`, so it is expanded before the check:
+  -- `is_directory` does not expand, and a stray folder named `~` in Neovim's current folder must not take the place of
+  -- the home folder. Any other text is taken as written, and text that names no directory gives nil.
+  dir = M.expand_leading(dir)
+  if is_directory(dir) then
     return dir
-  end
-  -- Expand ~ and similar
-  local expanded = vim.fn.expand(dir)
-  if is_directory(expanded) then
-    return expanded
   end
   return nil
 end

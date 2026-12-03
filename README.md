@@ -460,9 +460,9 @@ You can fix the Claude terminal's working directory regardless of `autochdir` an
 - `cwd`: static path to use as working directory.
 - `git_repo_cwd = true`: resolves git root from the current file directory (or cwd if no file).
 
-A `cwd_provider` result or a `cwd` that starts with `~` or `$` always goes through `vim.fn.expand`, so `~/projects/my-app`
-and `$HOME/my-app` work. Any other text that names an existing folder is used as written, so a folder name with `$`, `\`,
-`[` or `{` in it works. Other text goes through `expand` too.
+A leading `~`, `~/`, `$VAR` or `${VAR}` in a `cwd_provider` result or a `cwd` is expanded, so `~/projects/my-app` and
+`$HOME/my-app` work. The rest of the text is used as written, so a folder name with `$`, `\`, `[`, `{` or a backtick in it
+works. The plugin never passes these paths to `vim.fn.expand`, which would run text between backticks as a shell command.
 
 Examples:
 

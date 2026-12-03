@@ -87,6 +87,54 @@ describe("The git root lookup", function()
     assert.equals(0, #git_calls)
   end)
 
+  describe("with text that names no folder and holds backticks", function()
+    local saved_expand, expanded
+
+    before_each(function()
+      saved_expand, expanded = vim.fn.expand, {}
+      -- `vim.fn.expand` runs text between backticks as a shell command, so none of this text may reach it.
+      vim.fn.expand = function(text)
+        expanded[#expanded + 1] = text
+        return text
+      end
+    end)
+
+    after_each(function()
+      vim.fn.expand = saved_expand
+    end)
+
+    it("does not expand or run git for a start folder from a terminal buffer name", function()
+      stub_git({ lines = { dir }, exit_code = 0 })
+
+      assert.is_nil(cwd.git_root("term://" .. dir .. "/`touch pwned`//123:"))
+
+      assert.same({}, expanded)
+      assert.equals(0, #git_calls)
+    end)
+
+    it("does not expand a root that git printed and that names no folder", function()
+      stub_git({ lines = { dir .. "/`touch pwned`" }, exit_code = 0 })
+
+      local found = cwd.git_root(dir)
+
+      assert.same({}, expanded)
+      assert.is_true(found == nil or vim.fn.isdirectory(found) == 1, tostring(found))
+      assert.is_nil(found and found:find("`", 1, true))
+    end)
+  end)
+
+  it("expands a leading ~, $VAR or ${VAR} and leaves the rest as written", function()
+    local home = os.getenv("HOME")
+    local path = os.getenv("PATH")
+    assert.equals(home, cwd.expand_leading("~"))
+    assert.equals(home .. "/`id`", cwd.expand_leading("~/`id`"))
+    assert.equals(path .. "/x", cwd.expand_leading("$PATH/x"))
+    assert.equals(path .. "/x", cwd.expand_leading("${PATH}/x"))
+    assert.equals("/a/`id`/$PATH/*", cwd.expand_leading("/a/`id`/$PATH/*"))
+    assert.equals("~user/x", cwd.expand_leading("~user/x"))
+    assert.equals("$CLAUDECODE_UNSET_VAR_FOR_TEST/x", cwd.expand_leading("$CLAUDECODE_UNSET_VAR_FOR_TEST/x"))
+  end)
+
   it("runs git rev-parse once for each lookup that resolve makes with git_repo_cwd", function()
     stub_git({ lines = { dir }, exit_code = 0 })
 

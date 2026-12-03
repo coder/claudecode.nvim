@@ -15,9 +15,9 @@ end
 -- The terminal starts in the folder that the `cwd_provider` result or the static `cwd` names. `build_config` ran both
 -- through `vim.fn.expand`, which reads `[`, `{`, `*`, `?`, `$` and `\` in a name as patterns or variables. So a folder
 -- named `$HOME-like` or `back\slash` came back as another path, and `[x] {y}` and `it's` came back with a trailing
--- slash. Text that starts with `~` or `$` now always goes through `vim.fn.expand`, so `~` and `$VAR` work, even when
--- Neovim's current folder holds a folder with that literal name. Any other text that names an existing folder is
--- taken as written. Other text goes through `expand` too. Neovim's own `expand` and `isdirectory` decide this, so under
+-- slash. A leading `~` or `$VAR` is now expanded without `vim.fn.expand` (which also runs text between backticks as a
+-- shell command), so `~` and `$VAR` work, even when Neovim's current folder holds a folder with that literal name. The
+-- rest of the text is taken as written. Neovim's own `isdirectory` and environment decide this, so under
 -- busted's mock vim this is pending; scripts/run_integration_tests_individually.sh runs it in Neovim.
 describe("the terminal working directory", function()
   local terminal = require("claudecode.terminal")
