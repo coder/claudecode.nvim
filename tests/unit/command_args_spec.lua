@@ -459,5 +459,56 @@ describe("ClaudeCode command arguments with a mock vim", function()
       assert.is_table(last.opts, "termopen options missing")
       assert.are.equal("/from/provider", last.opts.cwd)
     end)
+
+    -- A terminal buffer's name embeds the folder it started in. `vim.fn.expand` runs text between backticks as a shell
+    -- command, so a buffer-derived folder that names no directory must not reach it, nor reach git.
+    local function open_from_terminal_buffer(terminal_opts)
+      local saved_expand, saved_systemlist = vim.fn.expand, vim.fn.systemlist
+      local expanded, git_runs = {}, 0
+      vim.fn.expand = function(text)
+        expanded[#expanded + 1] = text
+        if text == "%:p" then
+          return "term:///tmp/`touch pwned`//123:/bin/sh"
+        end
+        return saved_expand(text)
+      end
+      vim.fn.systemlist = function()
+        git_runs = git_runs + 1
+        return {}
+      end
+      terminal_opts.provider = "native"
+      local ok, err = pcall(function()
+        claudecode.setup({ auto_start = false, terminal = terminal_opts })
+        for _, call in ipairs(vim.api.nvim_create_user_command.calls) do
+          if call.vals[1] == "ClaudeCode" then
+            call.vals[2]({})
+            break
+          end
+        end
+      end)
+      vim.fn.expand, vim.fn.systemlist = saved_expand, saved_systemlist
+      assert(ok, err)
+      for _, text in ipairs(expanded) do
+        assert.is_nil(text:find("`", 1, true), "vim.fn.expand got " .. text)
+      end
+      assert.equals(0, git_runs)
+      return executed_commands[#executed_commands].opts.cwd
+    end
+
+    it("never expands a buffer-derived folder with backticks from git_repo_cwd", function()
+      assert.is_nil(open_from_terminal_buffer({ git_repo_cwd = true }))
+    end)
+
+    it("never expands a cwd_provider result with backticks", function()
+      local file_dir
+      local cwd = open_from_terminal_buffer({
+        cwd_provider = function(ctx)
+          file_dir = ctx.file_dir
+          return file_dir
+        end,
+      })
+      assert.is_truthy(file_dir:find("`touch pwned`", 1, true))
+      assert.equals(file_dir, cwd)
+    end)
   end)
 end)

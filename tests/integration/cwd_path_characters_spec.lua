@@ -195,8 +195,8 @@ describe("the git root of a folder whose name holds unusual characters", functio
   end)
 
   -- The next two blocks test `cwd.resolve`, not the terminal. `terminal.lua:build_config` does not call it: it expands
-  -- a static `cwd` and a `cwd_provider` result with `vim.fn.expand` itself, so these cases say nothing about what the
-  -- terminal does with a folder name that holds `$` or a backslash.
+  -- a static `cwd` and a `cwd_provider` result with `cwd.expand_leading` itself, so these cases say nothing about what
+  -- the terminal does with a folder name that holds `$` or a backslash.
   describe("cwd.resolve with git_repo_cwd", function()
     it("returns the repository of a file folder whose name has a space and a bracket, when git cannot run", function()
       local repo = repo_in("resolve", "my [repo]", function(path)

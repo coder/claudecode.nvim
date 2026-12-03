@@ -262,15 +262,9 @@ local function build_config(opts_override)
     requested_cwd = effective_config.cwd
   end
   if requested_cwd then
-    -- A folder that exists is taken as written. `vim.fn.expand` reads `[`, `{`, `*`, `?`, `$` and `\` in a name as
-    -- patterns or variables, so it changed the path of a folder that has them. Text that names no folder still goes
-    -- through `expand`, so `~` and `$VAR` work. A leading `~` or `$` always asks for `expand`, as in a shell and in
-    -- `:cd`, so a stray folder named `~` in Neovim's cwd does not take the place of the home folder.
-    if not requested_cwd:match("^[~$]") and vim.fn.isdirectory(requested_cwd) == 1 then
-      resolved_cwd = requested_cwd
-    else
-      resolved_cwd = vim.fn.expand(requested_cwd)
-    end
+    -- Only a leading `~` or `$VAR` is expanded, without a shell; the rest is taken as written. `vim.fn.expand` would
+    -- run text between backticks as a shell command, and a `cwd_provider` result can come from the buffer name.
+    resolved_cwd = require("claudecode.cwd").expand_leading(requested_cwd)
   end
   if not resolved_cwd and effective_config.git_repo_cwd then
     local ok_r, cwd_mod = pcall(require, "claudecode.cwd")
