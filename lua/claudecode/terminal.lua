@@ -5,6 +5,7 @@
 local M = {}
 
 local claudecode_server_module = require("claudecode.server.init")
+local tabs_module = require("claudecode.terminal.tabs")
 
 ---@type ClaudeCodeTerminalConfig
 local defaults = {
@@ -26,6 +27,7 @@ local defaults = {
   cwd = nil, -- static cwd override
   git_repo_cwd = false, -- resolve to git root when spawning
   cwd_provider = nil, -- function(ctx) -> cwd string
+  tabs = tabs_module.merge_config(nil),
 }
 
 M.defaults = defaults
@@ -230,6 +232,9 @@ local function build_config(opts_override)
       snacks_win_opts = function(val)
         return type(val) == "table"
       end,
+      tabs = function(val)
+        return type(val) == "table"
+      end,
       cwd = function(val)
         return val == nil or type(val) == "string"
       end,
@@ -298,6 +303,7 @@ local function build_config(opts_override)
     auto_insert = effective_config.auto_insert,
     snacks_win_opts = effective_config.snacks_win_opts,
     cwd = resolved_cwd,
+    tabs = tabs_module.merge_config(effective_config.tabs, defaults.tabs),
   }
 end
 
@@ -609,12 +615,16 @@ function M.setup(user_term_config, p_terminal_cmd, p_env)
       else
         vim.notify("claudecode.terminal.setup: Invalid cwd_provider type: " .. tostring(t), vim.log.levels.WARN)
       end
+    elseif k == "tabs" then
+      defaults.tabs = tabs_module.merge_config(v, defaults.tabs)
     else
       if k ~= "terminal_cmd" then
         vim.notify("claudecode.terminal.setup: Unknown configuration key: " .. k, vim.log.levels.WARN)
       end
     end
   end
+
+  tabs_module.setup_highlights()
 
   -- Setup providers with config
   get_provider().setup(defaults)
@@ -697,6 +707,225 @@ end
 ---@return number|nil The buffer number if an active terminal is found, otherwise nil.
 function M.get_active_terminal_bufnr()
   return get_provider().get_active_bufnr()
+end
+
+---Gets all live Claude Code terminal buffer numbers across open session tabs.
+---@return number[]
+function M.get_all_terminal_bufnrs()
+  local provider = get_provider()
+  if type(provider.get_all_bufnrs) == "function" then
+    return provider.get_all_bufnrs()
+  end
+  local active = provider.get_active_bufnr()
+  return active and { active } or {}
+end
+
+---Spawns a brand-new Claude Code session in a new tab inside the shared Claude window.
+---@param opts_override table? Optional overrides (split_side, split_width_percentage, focus, name, tabs, ...).
+---@param cmd_args string? Optional arguments to append to the claude command.
+---@return ClaudeCodeSessionInfo|nil
+function M.new_session(opts_override, cmd_args)
+  local logger = require("claudecode.logger")
+  local effective_config = build_config(opts_override)
+  local cmd_string, claude_env_table = get_claude_command_and_env(cmd_args)
+  local provider = get_provider()
+
+  if type(provider.new_session) == "function" then
+    return provider.new_session(cmd_string, claude_env_table, effective_config, {
+      focus = opts_override and opts_override.focus,
+      name = opts_override and opts_override.name,
+      cmd_args = cmd_args,
+    })
+  end
+
+  logger.warn("terminal", "Configured terminal provider does not support multiple session tabs; falling back to open.")
+  provider.open(cmd_string, claude_env_table, effective_config)
+  return nil
+end
+
+---Lists all open Claude Code sessions in tab order.
+---@return ClaudeCodeSessionInfo[]
+function M.list_sessions()
+  local provider = get_provider()
+  if type(provider.list_sessions) == "function" then
+    return provider.list_sessions()
+  end
+  local active = provider.get_active_bufnr()
+  if active then
+    return {
+      {
+        index = 1,
+        id = 1,
+        bufnr = active,
+        name = "Claude",
+        active = true,
+        alive = true,
+        created_at = os.time(),
+        cmd_args = nil,
+      },
+    }
+  end
+  return {}
+end
+
+---Gets metadata for the currently active Claude session tab.
+---@return ClaudeCodeSessionInfo|nil
+function M.get_active_session()
+  local provider = get_provider()
+  if type(provider.get_active_session) == "function" then
+    return provider.get_active_session()
+  end
+  local sessions = M.list_sessions()
+  return sessions[1]
+end
+
+---Switches to the 1-based Claude session tab `index`.
+---@param index integer
+---@param opts table? { focus?: boolean, preserve_mode?: boolean, enter_insert?: boolean }
+---@return boolean
+function M.select_session(index, opts)
+  local logger = require("claudecode.logger")
+  local provider = get_provider()
+  if type(provider.switch_session) ~= "function" then
+    logger.warn("terminal", "Configured terminal provider does not support session tabs.")
+    return false
+  end
+  local sessions = M.list_sessions()
+  if #sessions == 0 then
+    logger.info("terminal", "No Claude Code sessions running")
+    return false
+  end
+  if type(index) ~= "number" or index < 1 or index > #sessions then
+    logger.warn("terminal", string.format("Claude session %s does not exist (%d open)", tostring(index), #sessions))
+    return false
+  end
+  return provider.switch_session(index, build_config(), opts)
+end
+
+---Switches to the Claude session tab matching stable session `id`.
+---@param id integer
+---@param opts table?
+---@return boolean
+function M.select_session_by_id(id, opts)
+  local provider = get_provider()
+  if type(provider.switch_session_by_id) ~= "function" then
+    return false
+  end
+  return provider.switch_session_by_id(id, build_config(), opts)
+end
+
+---Cycles to the next Claude session tab (wrapping around).
+---@param opts table?
+---@return boolean
+function M.next_session(opts)
+  local logger = require("claudecode.logger")
+  local provider = get_provider()
+  if type(provider.next_session) ~= "function" then
+    logger.warn("terminal", "Configured terminal provider does not support session tabs.")
+    return false
+  end
+  if not provider.next_session(build_config(), opts) then
+    logger.info("terminal", "No Claude Code sessions running")
+    return false
+  end
+  return true
+end
+
+---Cycles to the previous Claude session tab (wrapping around).
+---@param opts table?
+---@return boolean
+function M.prev_session(opts)
+  local logger = require("claudecode.logger")
+  local provider = get_provider()
+  if type(provider.prev_session) ~= "function" then
+    logger.warn("terminal", "Configured terminal provider does not support session tabs.")
+    return false
+  end
+  if not provider.prev_session(build_config(), opts) then
+    logger.info("terminal", "No Claude Code sessions running")
+    return false
+  end
+  return true
+end
+
+---Closes the specified session tab (or the active session when `index` is nil).
+---@param index integer|nil
+---@return boolean
+function M.close_session(index)
+  local provider = get_provider()
+  if type(provider.close_session) == "function" then
+    return provider.close_session(index)
+  end
+  provider.close()
+  return true
+end
+
+---Closes the session tab matching stable session `id`.
+---@param id integer
+---@return boolean
+function M.close_session_by_id(id)
+  local provider = get_provider()
+  if type(provider.close_session_by_id) == "function" then
+    return provider.close_session_by_id(id)
+  end
+  return false
+end
+
+---Closes all open Claude Code session tabs and closes the Claude pane.
+function M.close_all()
+  local provider = get_provider()
+  if type(provider.close_all) == "function" then
+    provider.close_all()
+  else
+    provider.close()
+  end
+end
+
+---Renames a Claude session tab (defaults to the active session).
+---@param name string|nil
+---@param index integer|nil
+---@return boolean
+function M.rename_session(name, index)
+  local logger = require("claudecode.logger")
+  local provider = get_provider()
+  if type(provider.rename_session) ~= "function" then
+    logger.warn("terminal", "Configured terminal provider does not support session tabs.")
+    return false
+  end
+  if not provider.rename_session(index, name) then
+    logger.warn("terminal", "No active Claude Code session to rename.")
+    return false
+  end
+  return true
+end
+
+---Opens an interactive picker (`vim.ui.select`) listing all open Claude sessions plus "+ New Claude session".
+function M.pick_session()
+  local sessions = M.list_sessions()
+  local items = {}
+  for _, sess in ipairs(sessions) do
+    table.insert(items, sess)
+  end
+  table.insert(items, { is_new = true })
+
+  vim.ui.select(items, {
+    prompt = "Claude Code Sessions:",
+    format_item = function(item)
+      if item.is_new then
+        return "+ New Claude session"
+      end
+      return tabs_module.format_session_label(item)
+    end,
+  }, function(choice)
+    if not choice then
+      return
+    end
+    if choice.is_new then
+      M.new_session()
+    else
+      M.select_session_by_id(choice.id, { focus = true })
+    end
+  end)
 end
 
 ---Sends raw text to the running Claude Code terminal's job channel, as if it were

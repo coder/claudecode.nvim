@@ -15,8 +15,11 @@ M.SNACKS_MARK = "claudecode_snacks_terminal"
 ---@param buf number
 ---@return boolean
 function M.job_ended(buf)
+  if not (vim.bo and vim.bo[buf] and vim.fn and vim.fn.jobpid) then
+    return false
+  end
   local channel = vim.bo[buf].channel
-  return channel ~= 0 and not pcall(vim.fn.jobpid, channel)
+  return channel ~= nil and channel ~= 0 and not pcall(vim.fn.jobpid, channel)
 end
 
 -- The name of a process, or nil when it is gone or its name cannot be read. Linux has it in /proc, a read of a few bytes.
@@ -81,6 +84,67 @@ function M.find(mark)
     end
   end
   return nil
+end
+
+---Finds every live buffer carrying `mark`, ordered by its stored session ID (fallback: buffer number).
+---@param mark string
+---@return number[] bufs
+function M.find_all(mark)
+  local found = {}
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if M.is_live(buf, mark) then
+      table.insert(found, buf)
+    end
+  end
+  table.sort(found, function(a, b)
+    local id_a = vim.b[a] and vim.b[a].claudecode_session_id or nil
+    local id_b = vim.b[b] and vim.b[b].claudecode_session_id or nil
+    if type(id_a) == "number" and type(id_b) == "number" and id_a ~= id_b then
+      return id_a < id_b
+    end
+    return a < b
+  end)
+  return found
+end
+
+---Returns whether `child_pid` equals `ancestor_pid` or is a descendant of it.
+---Uses `/proc/<pid>/stat` on Linux (walking up to 10 PPID hops) with direct equality fallback.
+---@param child_pid number|nil
+---@param ancestor_pid number|nil
+---@return boolean
+function M.pid_is_descendant(child_pid, ancestor_pid)
+  if type(child_pid) ~= "number" or type(ancestor_pid) ~= "number" then
+    return false
+  end
+  if child_pid <= 0 or ancestor_pid <= 0 then
+    return false
+  end
+  if child_pid == ancestor_pid then
+    return true
+  end
+
+  local cur = child_pid
+  for _ = 1, 10 do
+    local file = io.open("/proc/" .. tostring(cur) .. "/stat", "r")
+    if not file then
+      return false
+    end
+    local content = file:read("*a")
+    file:close()
+    if type(content) ~= "string" then
+      return false
+    end
+    -- Process `comm` is wrapped in parentheses and can contain spaces or `)`; greedy `(.+)` matches up to the last `)`.
+    local ppid = tonumber(content:match("^%d+%s+%(.+%)%s+%S+%s+(%d+)"))
+    if not ppid or ppid <= 1 or ppid == cur then
+      return false
+    end
+    if ppid == ancestor_pid then
+      return true
+    end
+    cur = ppid
+  end
+  return false
 end
 
 -- Stops the job in a marked buffer and deletes the buffer, without the provider that started it. Deleting a terminal
