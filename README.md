@@ -463,6 +463,8 @@ You can fix the Claude terminal's working directory regardless of `autochdir` an
 A leading `~`, `~/`, `$VAR` or `${VAR}` in a `cwd_provider` result or a `cwd` is expanded, so `~/projects/my-app` and
 `$HOME/my-app` work. The rest of the text is used as written, so a folder name with `$`, `\`, `[`, `{` or a backtick in it
 works. The plugin never passes these paths to `vim.fn.expand`, which would run text between backticks as a shell command.
+If a `cwd_provider` result or static `cwd` does not name an existing directory after expansion, it is ignored and resolution
+falls through to the next option in precedence order (or Neovim's current working directory if none applies).
 
 Examples:
 

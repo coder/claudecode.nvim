@@ -249,29 +249,7 @@ local function build_config(opts_override)
   }
   cwd_ctx.file_dir = cwd_ctx.file and vim.fn.fnamemodify(cwd_ctx.file, ":h") or nil
 
-  local resolved_cwd = nil
-  -- Prefer provider function, then static cwd, then git root via resolver
-  local requested_cwd = nil
-  if effective_config.cwd_provider then
-    local ok_p, res = pcall(effective_config.cwd_provider, cwd_ctx)
-    if ok_p and type(res) == "string" and res ~= "" then
-      requested_cwd = res
-    end
-  end
-  if not requested_cwd and type(effective_config.cwd) == "string" and effective_config.cwd ~= "" then
-    requested_cwd = effective_config.cwd
-  end
-  if requested_cwd then
-    -- Only a leading `~` or `$VAR` is expanded, without a shell; the rest is taken as written. `vim.fn.expand` would
-    -- run text between backticks as a shell command, and a `cwd_provider` result can come from the buffer name.
-    resolved_cwd = require("claudecode.cwd").expand_leading(requested_cwd)
-  end
-  if not resolved_cwd and effective_config.git_repo_cwd then
-    local ok_r, cwd_mod = pcall(require, "claudecode.cwd")
-    if ok_r and cwd_mod and type(cwd_mod.git_root) == "function" then
-      resolved_cwd = cwd_mod.git_root(cwd_ctx.file_dir or cwd_ctx.cwd)
-    end
-  end
+  local resolved_cwd = require("claudecode.cwd").resolve(effective_config, cwd_ctx)
 
   return {
     split_side = effective_config.split_side,

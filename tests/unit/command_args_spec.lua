@@ -412,52 +412,68 @@ describe("ClaudeCode command arguments with a mock vim", function()
     end)
 
     it("should pass cwd in termopen opts when terminal.cwd is set", function()
-      claudecode.setup({
-        auto_start = false,
-        terminal = { provider = "native", cwd = "/mock/repo" },
-      })
-
-      local handler
-      for _, call in ipairs(vim.api.nvim_create_user_command.calls) do
-        if call.vals[1] == "ClaudeCode" then
-          handler = call.vals[2]
-          break
-        end
+      local saved_isdirectory = vim.fn.isdirectory
+      vim.fn.isdirectory = function(path)
+        return path == "/mock/repo" and 1 or 0
       end
-      assert.is_function(handler)
+      local ok, err = pcall(function()
+        claudecode.setup({
+          auto_start = false,
+          terminal = { provider = "native", cwd = "/mock/repo" },
+        })
 
-      handler({})
-      assert.is_true(#executed_commands > 0, "No terminal commands were executed")
-      local last = executed_commands[#executed_commands]
-      assert.is_table(last.opts, "termopen options missing")
-      assert.are.equal("/mock/repo", last.opts.cwd)
+        local handler
+        for _, call in ipairs(vim.api.nvim_create_user_command.calls) do
+          if call.vals[1] == "ClaudeCode" then
+            handler = call.vals[2]
+            break
+          end
+        end
+        assert.is_function(handler)
+
+        handler({})
+        assert.is_true(#executed_commands > 0, "No terminal commands were executed")
+        local last = executed_commands[#executed_commands]
+        assert.is_table(last.opts, "termopen options missing")
+        assert.are.equal("/mock/repo", last.opts.cwd)
+      end)
+      vim.fn.isdirectory = saved_isdirectory
+      assert(ok, err)
     end)
 
     it("should support cwd_provider function for working directory", function()
-      claudecode.setup({
-        auto_start = false,
-        terminal = {
-          provider = "native",
-          cwd_provider = function(ctx)
-            return "/from/provider"
-          end,
-        },
-      })
-
-      local handler
-      for _, call in ipairs(vim.api.nvim_create_user_command.calls) do
-        if call.vals[1] == "ClaudeCode" then
-          handler = call.vals[2]
-          break
-        end
+      local saved_isdirectory = vim.fn.isdirectory
+      vim.fn.isdirectory = function(path)
+        return path == "/from/provider" and 1 or 0
       end
-      assert.is_function(handler)
+      local ok, err = pcall(function()
+        claudecode.setup({
+          auto_start = false,
+          terminal = {
+            provider = "native",
+            cwd_provider = function(ctx)
+              return "/from/provider"
+            end,
+          },
+        })
 
-      handler({})
-      assert.is_true(#executed_commands > 0, "No terminal commands were executed")
-      local last = executed_commands[#executed_commands]
-      assert.is_table(last.opts, "termopen options missing")
-      assert.are.equal("/from/provider", last.opts.cwd)
+        local handler
+        for _, call in ipairs(vim.api.nvim_create_user_command.calls) do
+          if call.vals[1] == "ClaudeCode" then
+            handler = call.vals[2]
+            break
+          end
+        end
+        assert.is_function(handler)
+
+        handler({})
+        assert.is_true(#executed_commands > 0, "No terminal commands were executed")
+        local last = executed_commands[#executed_commands]
+        assert.is_table(last.opts, "termopen options missing")
+        assert.are.equal("/from/provider", last.opts.cwd)
+      end)
+      vim.fn.isdirectory = saved_isdirectory
+      assert(ok, err)
     end)
 
     -- A terminal buffer's name embeds the folder it started in. `vim.fn.expand` runs text between backticks as a shell
@@ -508,7 +524,7 @@ describe("ClaudeCode command arguments with a mock vim", function()
         end,
       })
       assert.is_truthy(file_dir:find("`touch pwned`", 1, true))
-      assert.equals(file_dir, cwd)
+      assert.is_nil(cwd)
     end)
   end)
 end)
