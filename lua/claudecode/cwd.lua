@@ -85,8 +85,15 @@ function M.git_root(start_dir)
   -- Fallback: search for .git directory upward. The walk tests each folder as written. `vim.fn.finddir` reads its path
   -- as a list ('path' option syntax), so a space or a comma in the path split it, and a `;` ended it. It starts from the
   -- full path, so a relative `start_dir` also reaches the folders above the current one.
+  -- The walk follows the physical path, as `git rev-parse --show-toplevel` does: a start folder that is a link answers
+  -- the repository of its target, not the one its name sits in. `fs_realpath` is nil for a path whose folder is gone,
+  -- and the lexical walk answers for it then.
   -- Before Neovim 0.11, `:p` keeps a last `..`, and `:h` of `a/b/..` is `a/b`: simplify first.
-  local dir = vim.fn.fnamemodify(vim.fn.simplify(vim.fn.fnamemodify(start_dir, ":p")), ":h")
+  local uv = vim.uv or vim.loop
+  local dir = uv and uv.fs_realpath and uv.fs_realpath(start_dir)
+  if not dir then
+    dir = vim.fn.fnamemodify(vim.fn.simplify(vim.fn.fnamemodify(start_dir, ":p")), ":h")
+  end
   while true do
     if vim.fn.isdirectory(dir .. "/.git") == 1 then
       return dir
