@@ -178,7 +178,7 @@ local function get_provider()
       warned_unavailable[defaults.provider] = true
       local where = defaults.provider == "rex"
           and "Neovim does not run in Rex (REX_SESSION/REX_BLOCK unset) or `rex` is not on PATH"
-        or "Neovim does not run in Ghostty on macOS (TERM_PROGRAM is not 'ghostty')"
+        or "Neovim does not run directly in Ghostty on macOS (TERM_PROGRAM is not 'ghostty', or Neovim runs inside tmux, zellij, screen or another Neovim)"
       logger.warn(
         "terminal",
         "'" .. defaults.provider .. "' provider configured, but " .. where .. ". Falling back to 'native'."

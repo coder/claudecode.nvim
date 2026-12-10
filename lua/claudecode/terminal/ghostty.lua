@@ -66,9 +66,13 @@ end
 
 ---Whether Neovim's split is zoomed over Claude's. Ghostty's AppleScript does not report zoom, and a user can zoom with
 ---Ghostty's own key, so this reads it from the widths. Ghostty does not resize a split that a zoom hides, so while
----zoomed Claude keeps the width of the last side-by-side reading and Neovim has another one. Side by side, a resized
----window or a moved divider changes Claude's width too. Before the first side-by-side reading, Neovim counts as zoomed
----when it fills at least the columns it filled before the split, which Claude's split now shares.
+---zoomed Claude keeps the width of the last side-by-side reading, and Neovim, which then fills the tab, grows by at
+---least Claude's width. Side by side, a resized window or a moved divider changes Claude's width too, splitting
+---Neovim's pane again narrows Neovim, and a nudged window moves it by a column or two. So Neovim counts as zoomed when
+---Claude's width is unchanged and Neovim grew by more than half of it. A misreading takes one more toggle to correct: a
+---split narrower than half of Claude's closing beside Neovim reads as side by side, a wider one as zoomed, and a window
+---narrowed by more than that while Claude is hidden as side by side. Before the first side-by-side reading, Neovim
+---counts as zoomed when it fills at least the columns it filled before the split, which Claude's split now shares.
 ---@param handle ClaudeCodeGhosttyPane
 ---@return boolean
 local function zoomed(handle)
@@ -78,7 +82,7 @@ local function zoomed(handle)
   end
   local is_zoomed
   if handle.claude_cols ~= nil then
-    is_zoomed = claude_cols == handle.claude_cols and nvim_cols ~= handle.nvim_cols
+    is_zoomed = claude_cols == handle.claude_cols and nvim_cols > handle.nvim_cols + handle.claude_cols / 2
   else
     is_zoomed = handle.region ~= nil and nvim_cols >= handle.region
   end
@@ -88,24 +92,14 @@ local function zoomed(handle)
   return is_zoomed
 end
 
----Ghostty runs the command as `bash -c "exec -l <command>"`, so each argument goes in single quotes. Ghostty does not
----start a command that holds an apostrophe, quoted in any way, so such an argument is refused here.
----@param argv string[]
----@return string? command
----@return string? error
-local function shell_command(argv)
-  local quoted = {}
-  for i, arg in ipairs(argv) do
-    if arg:find("'", 1, true) then
-      return nil, "Ghostty cannot start a command with an apostrophe (') in an argument: " .. arg
-    end
-    quoted[i] = "'" .. arg .. "'"
-  end
-  return table.concat(quoted, " ")
-end
-
 function backend.available()
-  return vim.fn.has("mac") == 1 and vim.env.TERM_PROGRAM == "ghostty" and vim.fn.executable("osascript") == 1
+  -- tmux, zellij, screen and a Neovim :terminal inside Ghostty can keep TERM_PROGRAM, but give Neovim a tty that no
+  -- Ghostty terminal has.
+  local nested = vim.env.TMUX or vim.env.ZELLIJ or vim.env.STY or vim.env.NVIM
+  return vim.fn.has("mac") == 1
+    and vim.env.TERM_PROGRAM == "ghostty"
+    and not nested
+    and vim.fn.executable("osascript") == 1
 end
 
 function backend.spawn(argv, opts)
@@ -113,10 +107,16 @@ function backend.spawn(argv, opts)
   if anchor_tty == nil then
     return nil, "could not find the tty that Neovim runs in"
   end
-  local command, command_err = shell_command(argv)
-  if command == nil then
-    return nil, command_err
+  -- Ghostty runs the command as `bash -c "exec -l <command>"`, so each argument goes in single quotes. Ghostty does not
+  -- start a command that holds an apostrophe, quoted in any way, so such an argument is refused here.
+  local quoted = {}
+  for i, arg in ipairs(argv) do
+    if arg:find("'", 1, true) then
+      return nil, "Ghostty cannot start a command with an apostrophe (') in an argument: " .. arg
+    end
+    quoted[i] = "'" .. arg .. "'"
   end
+  local command = table.concat(quoted, " ")
   -- The split divides the columns Neovim fills now.
   local region = columns(anchor_tty)
   local ok, stdout, stderr = osascript(

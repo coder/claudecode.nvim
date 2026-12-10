@@ -71,35 +71,6 @@ end
 -- Sources the env file named by $0, deletes it, and runs the command. No apostrophe: Ghostty cannot start one.
 local ENV_LOADER = 'set -a; . "$0"; set +a; rm -f -- "$0"; exec "$@"'
 
----Writes `env` to a file in Neovim's private temp directory (mode 0700) and returns `argv` wrapped in a shell that loads
----it, so that no value becomes a process argument that another user could list with `ps`.
----@param argv string[]
----@param env table<string, string>
----@return string[]? argv
----@return string? path The env file, which the shell deletes
----@return string? error
-local function with_env_file(argv, env)
-  local lines = {}
-  local keys = vim.tbl_keys(env)
-  table.sort(keys)
-  for _, key in ipairs(keys) do
-    if type(key) ~= "string" or not key:match("^[%a_][%w_]*$") then
-      return nil, nil, "not a valid environment variable name: " .. tostring(key)
-    end
-    lines[#lines + 1] = key .. "='" .. tostring(env[key]):gsub("'", "'\\''") .. "'"
-  end
-  local path = vim.fn.tempname()
-  local file, err = io.open(path, "w")
-  if not file then
-    return nil, nil, "could not write the environment file: " .. tostring(err)
-  end
-  file:write(table.concat(lines, "\n") .. "\n")
-  file:close()
-  local wrapped = { "/bin/sh", "-c", ENV_LOADER, path }
-  vim.list_extend(wrapped, argv)
-  return wrapped, path
-end
-
 ---Builds a terminal provider that runs Claude in a pane that `backend` manages.
 ---@param backend ClaudeCodePaneBackend
 ---@return ClaudeCodeTerminalProvider
@@ -111,6 +82,7 @@ function M.new(backend)
   _G.claudecode_pane_handles = _G.claudecode_pane_handles or {}
   local saved = _G.claudecode_pane_handles
   local handle = saved[backend.name]
+  local spawning = false
 
   local function set_handle(new_handle)
     handle = new_handle
@@ -177,6 +149,9 @@ function M.new(backend)
   ---@param config table
   ---@param focus boolean?
   function provider.open(cmd_string, env_table, config, focus)
+    if spawning then
+      return
+    end
     focus = focus ~= false
     config = config or term_config
     local status = current_status()
@@ -216,16 +191,41 @@ function M.new(backend)
       env.CLAUDE_CONFIG_DIR = vim.env.CLAUDE_CONFIG_DIR
     end
 
-    local wrapped, env_file, env_err = with_env_file(argv, env)
-    if wrapped == nil then
-      vim.notify("ClaudeCode: " .. tostring(env_err), vim.log.levels.ERROR)
+    -- The env goes to a file in Neovim's private temp directory (mode 0700), not into the pane's arguments, where another
+    -- user could list it with `ps`. The shell of ENV_LOADER sources the file, deletes it and runs Claude.
+    local lines = {}
+    local keys = vim.tbl_keys(env)
+    table.sort(keys)
+    for _, key in ipairs(keys) do
+      if type(key) ~= "string" or not key:match("^[%a_][%w_]*$") then
+        vim.notify("ClaudeCode: not a valid environment variable name: " .. tostring(key), vim.log.levels.ERROR)
+        return
+      end
+      lines[#lines + 1] = key .. "='" .. tostring(env[key]):gsub("'", "'\\''") .. "'"
+    end
+    local env_file = vim.fn.tempname()
+    local file, file_err = io.open(env_file, "w")
+    if not file then
+      vim.notify("ClaudeCode: could not write the environment file: " .. tostring(file_err), vim.log.levels.ERROR)
       return
     end
+    file:write(table.concat(lines, "\n") .. "\n")
+    file:close()
+    local wrapped = { "/bin/sh", "-c", ENV_LOADER, env_file }
+    vim.list_extend(wrapped, argv)
+
     local spawn_opts = placement(config) --[[@as ClaudeCodePaneSpawnOpts]]
     spawn_opts.cwd = config.cwd or vim.fn.getcwd()
     spawn_opts.focus = focus
     spawn_opts.keep_open = config.auto_close == false
-    local new_handle, err = backend.spawn(wrapped, spawn_opts)
+    -- The spawn waits on the multiplexer (up to a minute for Ghostty's consent dialog), and Neovim can run a callback
+    -- that opens Claude meanwhile. That open must not start a second pane.
+    spawning = true
+    local spawned, new_handle, err = pcall(backend.spawn, wrapped, spawn_opts)
+    spawning = false
+    if not spawned then
+      new_handle, err = nil, new_handle
+    end
     if new_handle == nil then
       os.remove(env_file)
       vim.notify(

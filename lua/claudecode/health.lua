@@ -93,7 +93,7 @@ local function check_terminal_provider(config)
       ok(("Terminal provider '%s': Claude opens in a %s pane beside Neovim"):format(provider, provider))
     else
       local needs = provider == "rex" and "Neovim to run in a Rex terminal (REX_SESSION, REX_BLOCK) with `rex` on PATH"
-        or "Neovim to run in Ghostty on macOS (TERM_PROGRAM=ghostty) with `osascript`"
+        or "Neovim to run directly in Ghostty on macOS (TERM_PROGRAM=ghostty, not inside tmux, zellij, screen or another Neovim) with `osascript`"
       warn(("Terminal provider '%s' needs %s. The native terminal is used instead"):format(provider, needs))
     end
   else

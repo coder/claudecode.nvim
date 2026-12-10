@@ -206,11 +206,12 @@ describe("multiplexer pane providers", function()
 
   describe("rex", function()
     local rex
-    -- The fake Rex server: one block per label, with its placement.
+    -- The fake Rex server: one block per label, with its placement, and the block zoomed in their window.
     local blocks
+    local zoomed
 
     before_each(function()
-      blocks = {}
+      blocks, zoomed = {}, nil
       responder = function(argv, input)
         local command = argv[3]
         if command == "split" then
@@ -221,7 +222,11 @@ describe("multiplexer pane providers", function()
           if placement == nil then
             return 1, "", "not found"
           end
-          return 0, '{"block":{"block_id":"' .. argv[7] .. '","placement":"' .. placement .. '"}}'
+          local window = placement == "placed" and '"window:w"' or "null"
+          return 0,
+            '{"block":{"block_id":"' .. argv[7] .. '","placement":"' .. placement .. '","window_id":' .. window .. "}}"
+        elseif command == "window" and argv[4] == "inspect" then
+          return 0, '{"window_id":"window:w"' .. (zoomed and (',"zoomed_block_id":"' .. zoomed .. '"') or "") .. "}"
         elseif command == "block" and argv[4] == "ls" then
           local list = {}
           for id in pairs(blocks) do
@@ -232,6 +237,10 @@ describe("multiplexer pane providers", function()
           blocks[argv[7]] = nil
         elseif command == "api" then
           local params = _G.json_decode(argv[8])
+          if argv[7] == "session.zoom_block" then
+            zoomed = params.zoom and params.block_id or nil
+            return 0, "", ""
+          end
           blocks[params.block_id] = argv[7] == "session.detach_block" and "detached" or "placed"
         end
         return 0, "", ""
@@ -371,6 +380,19 @@ describe("multiplexer pane providers", function()
       assert.are.equal("detached", blocks["block:claude"])
     end)
 
+    it("counts a block under Neovim's zoom as hidden, and undoes the zoom to show it", function()
+      rex.open("claude", {}, config, true)
+      zoomed = "block:nvim"
+      rex.open("claude", {}, config, false)
+      assert.is_nil(zoomed)
+      assert.are.equal("placed", blocks["block:claude"])
+      assert.are.equal(0, #runs_with("session.move_block"))
+      -- Claude's own zoom does not hide it.
+      zoomed = "block:claude"
+      rex.simple_toggle("claude", {}, config)
+      assert.are.equal("detached", blocks["block:claude"])
+    end)
+
     it("passes Neovim's CLAUDE_CONFIG_DIR, where the lock file is", function()
       vim.env.CLAUDE_CONFIG_DIR = "/home/me/.claude-work"
       rex.open("claude", {}, config, true)
@@ -499,6 +521,42 @@ describe("multiplexer pane providers", function()
       assert.is_false(ghostty.is_available())
     end)
 
+    it("is not available inside tmux, zellij, screen or another Neovim, whose tty no Ghostty terminal has", function()
+      for _, name in ipairs({ "TMUX", "ZELLIJ", "STY", "NVIM" }) do
+        vim.env[name] = "set"
+        assert.is_false(ghostty.is_available(), name)
+        vim.env[name] = nil
+      end
+      assert.is_true(ghostty.is_available())
+    end)
+
+    it("starts no second split when Neovim opens Claude again while the first split waits", function()
+      local inner = responder
+      local reentered = false
+      responder = function(argv, input)
+        if not reentered and (input or ""):find("new surface configuration", 1, true) then
+          reentered = true
+          ghostty.open("claude", {}, config, false)
+        end
+        return inner(argv, input)
+      end
+      ghostty.open("claude", {}, config, true)
+      assert.are.equal(1, #osascript_runs("new surface configuration"))
+    end)
+
+    it("reads Neovim's pane split again, that split closed, or a nudged window as side by side", function()
+      ghostty.open("claude", {}, config, true)
+      ghostty.open("claude", {}, config, false)
+      layout.nvim = 100
+      ghostty.open("claude", {}, config, false)
+      layout.nvim = 143
+      ghostty.open("claude", {}, config, false)
+      layout.nvim = 145
+      ghostty.open("claude", {}, config, false)
+      assert.is_false(zoom)
+      assert.are.equal(0, #osascript_runs("toggle_split_zoom"))
+    end)
+
     it("splits the terminal with Neovim's tty and passes every value as an argument", function()
       ghostty.open("claude --model 'opus 5'", { CLAUDE_CODE_SSE_PORT = "1234" }, config, true)
 
@@ -570,11 +628,11 @@ describe("multiplexer pane providers", function()
       ghostty.simple_toggle("claude", {}, config)
       assert.is_true(zoom)
       -- Narrower while zoomed: Neovim shrinks below its old region, the hidden Claude keeps 143 columns.
-      layout = { full = 200, nvim = 99, claude = 143 }
+      layout = { full = 250, nvim = 124, claude = 143 }
       ghostty.open("claude", {}, config, false)
       assert.is_false(zoom)
       -- Shown again, Ghostty gives Claude its share of the narrower window.
-      layout.claude = 100
+      layout.claude = 125
       -- Much wider while side by side: both grow, Neovim past the old full width. Claude stays shown.
       layout = { full = 701, nvim = 350, claude = 350 }
       ghostty.open("claude", {}, config, false)

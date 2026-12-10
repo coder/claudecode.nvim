@@ -841,12 +841,12 @@ Neovim closes the pane, as it ends the native terminal's Claude.
 
 - **`rex`** needs Neovim to run in a Rex terminal (`REX_SESSION` and `REX_BLOCK` set) and `rex` on `PATH`. It splits
   Neovim's block with `rex split`. Hiding detaches the block, so Claude keeps running off screen, and showing places it
-  beside Neovim again. The block is labelled `claudecode:<nvim pid>`, so a reloaded plugin finds it again (both providers
+  beside Neovim again (or undoes a zoom of Neovim's block that covers it). The block is labelled `claudecode:<nvim pid>`, so a reloaded plugin finds it again (both providers
   also keep the pane across a reload).
 - **`ghostty`** needs Neovim to run in Ghostty on macOS (`TERM_PROGRAM=ghostty`) and drives Ghostty through its
   AppleScript dictionary (`macos-applescript`, on by default). It finds Neovim's split by its tty. Ghostty cannot take a
   split off screen, so hiding zooms Neovim's split over Claude's (also when you zoom with Ghostty's own key, the plugin
-  sees it). The first use may show the macOS prompt that lets your terminal control Ghostty: allow it. Ghostty cannot start a command with an apostrophe (`'`)
+  sees it, from the splits' widths). Inside tmux, zellij, screen or a nested Neovim it falls back to `native`. The first use may show the macOS prompt that lets your terminal control Ghostty: allow it. Ghostty cannot start a command with an apostrophe (`'`)
   in an argument, so such a `terminal_cmd` is refused with an error. Ghostty on Linux has no scripting interface yet.
 
 The pane starts from the terminal's own environment, not Neovim's. The plugin runs the `claude` that Neovim finds on

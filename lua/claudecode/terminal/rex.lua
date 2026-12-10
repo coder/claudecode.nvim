@@ -102,6 +102,25 @@ function backend.find()
   return nil
 end
 
+---The block that a zoom shows over `block` in its window, as `rex window inspect` reports it, or nil.
+---@param block string
+---@param window any The block's window_id
+---@return string?
+local function zoomed_over(block, window)
+  if type(window) ~= "string" then
+    return nil
+  end
+  local session = location()
+  local code, stdout = rex({ "window", "inspect", "-s", session, window, "--json" })
+  local ok, result = pcall(vim.json.decode, code == 0 and stdout or "")
+  local zoomed = ok and type(result) == "table" and result.zoomed_block_id or nil
+  if type(zoomed) == "string" and zoomed ~= block then
+    return zoomed
+  end
+  return nil
+end
+
+---A detached block is hidden, and so is a placed one while another block of its window is zoomed.
 function backend.status(block)
   local session = location()
   local code, stdout, stderr = rex({ "block", "inspect", "-s", session, block, "--json" })
@@ -117,15 +136,25 @@ function backend.status(block)
   if not ok or type(result) ~= "table" or type(result.block) ~= "table" then
     return "unknown"
   end
-  return result.block.placement == "detached" and "hidden" or "visible"
+  if result.block.placement == "detached" or zoomed_over(block, result.block.window_id) then
+    return "hidden"
+  end
+  return "visible"
 end
 
 function backend.hide(block)
   return api_call("session.detach_block", { block_id = block })
 end
 
+---Only called on a hidden block: a placed one is under a zoom, which this undoes.
 function backend.show(block, placement)
-  local _, anchor = location()
+  local session, anchor = location()
+  local code, stdout = rex({ "block", "inspect", "-s", session, block, "--json" })
+  local ok, result = pcall(vim.json.decode, code == 0 and stdout or "")
+  if ok and type(result) == "table" and type(result.block) == "table" and result.block.placement ~= "detached" then
+    local zoomed = zoomed_over(block, result.block.window_id)
+    return zoomed == nil or api_call("session.zoom_block", { block_id = zoomed, zoom = false })
+  end
   local left = placement.side == "left"
   return api_call("session.move_block", {
     block_id = block,
