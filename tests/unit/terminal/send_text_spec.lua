@@ -227,4 +227,58 @@ describe("terminal.send_to_terminal (#197)", function()
     assert.is_false(ok)
     assert.are.equal(0, open_calls)
   end)
+  describe("a provider that types into its own pane (rex, ghostty)", function()
+    local sent
+
+    local function pane_provider(result)
+      local provider = custom_provider()
+      provider.send_text = function(text, submit)
+        table.insert(sent, { text = text, submit = submit })
+        return result
+      end
+      return provider
+    end
+
+    before_each(function()
+      sent = {}
+    end)
+
+    it("hands it the normalized text and the submit flag, not the buffer's channel", function()
+      terminal.setup({ provider = pane_provider(true) }, nil, {})
+      assert.is_true(terminal.send_to_terminal("a\r\nb\rc", { submit = false }))
+      assert.are.same({ { text = "a\nb\nc", submit = false } }, sent)
+      assert.are.equal(0, #chansend_calls)
+    end)
+
+    it("submits by default and focuses only after a send it took", function()
+      terminal.setup({ provider = pane_provider(true) }, nil, {})
+      open_calls = 0
+      assert.is_true(terminal.send_to_terminal("hi", { focus = true }))
+      assert.is_true(sent[1].submit)
+      assert.are.equal(1, open_calls)
+
+      terminal.setup({ provider = pane_provider(false) }, nil, {})
+      open_calls = 0
+      assert.is_false(terminal.send_to_terminal("hi", { focus = true }))
+      assert.are.equal(0, open_calls)
+    end)
+  end)
+
+  it("falls back to native once, with one warning, when the rex provider is not available", function()
+    vim.env = vim.env or {}
+    local saved_block = vim.env.REX_BLOCK
+    vim.env.REX_BLOCK = nil
+    package.loaded["claudecode.terminal.rex"] = nil
+    terminal.setup({ provider = "rex" }, nil, {})
+    terminal.send_to_terminal("hi")
+    terminal.send_to_terminal("hi")
+    local count = 0
+    for _, m in ipairs(warnings) do
+      if tostring(m):match("'rex' provider configured") then
+        count = count + 1
+      end
+    end
+    assert.are.equal(1, count)
+    vim.env.REX_BLOCK = saved_block
+  end)
 end)

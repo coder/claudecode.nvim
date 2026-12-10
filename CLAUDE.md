@@ -58,6 +58,7 @@ The `fixtures/` directory contains test Neovim configurations for verifying plug
 - `mini-files` - Tests with mini.files file explorer
 - `snacks-explorer` - Tests with the snacks.nvim explorer
 - `snacks-picker` - Tests with the snacks.nvim picker
+- `pane-providers` - Claude in a native pane beside Neovim: `vv pane-providers` in a Rex terminal, or `CLAUDECODE_PROVIDER=ghostty vv pane-providers` in Ghostty (`minimal.lua` there runs without lazy.nvim)
 
 **Usage**: `source fixtures/nvim-aliases.sh && vv oil` starts Neovim with oil.nvim configuration
 
@@ -119,6 +120,12 @@ The tools follow the official VS Code extension's names, parameters and output f
 - **Snacks.nvim**: `terminal/snacks.lua` - Advanced terminal with floating windows
 - **Native**: `terminal/native.lua` - Built-in Neovim terminal as fallback
 
+**Multiplexer Panes** (a native pane beside Neovim's, managed by the plugin):
+
+- **Rex Provider**: `terminal/rex.lua` - A Rex block beside Neovim's block, through the `rex` CLI (hide = detach the block)
+- **Ghostty Provider**: `terminal/ghostty.lua` - A Ghostty split beside Neovim's, through AppleScript, macOS only (hide = zoom Neovim's split)
+- Both are built by `terminal/pane.lua` from a small backend, and implement the optional `send_text` provider function that `send_to_terminal` uses
+
 **External Terminals** (separate applications):
 
 - **External Provider**: `terminal/external.lua` - Launches Claude in external terminal apps
@@ -128,7 +135,7 @@ The tools follow the official VS Code extension's names, parameters and output f
 ```lua
 opts = {
   terminal = {
-    provider = "external",  -- "auto", "snacks", "native", or "external"
+    provider = "external",  -- "auto", "snacks", "native", "rex", "ghostty", "external", or "none"
     external_terminal_cmd = "alacritty -e %s"  -- Required for external provider
   }
 }

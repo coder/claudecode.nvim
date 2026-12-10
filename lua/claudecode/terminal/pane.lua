@@ -1,0 +1,274 @@
+--- Claude Code in a pane of the terminal multiplexer that hosts Neovim, instead of a Neovim terminal buffer.
+--- The `rex` and `ghostty` providers pass a backend to `M.new`, which builds the provider around it.
+---@module 'claudecode.terminal.pane'
+
+local M = {}
+
+local logger = require("claudecode.logger")
+local utils = require("claudecode.utils")
+
+---@alias ClaudeCodePaneStatus "visible"|"hidden"
+
+---@class ClaudeCodePanePlacement
+---@field side "left"|"right" Where the pane goes beside Neovim's pane
+---@field width number The pane's share of the width, between 0 and 1
+
+---@class ClaudeCodePaneSpawnOpts: ClaudeCodePanePlacement
+---@field cwd string
+---@field focus boolean
+---@field keep_open boolean Keep the pane open after Claude exits
+
+---A backend speaks to one multiplexer. Each call runs synchronously.
+---@class ClaudeCodePaneBackend
+---@field name string The provider name, for messages
+---@field available fun(): boolean Whether Neovim runs inside this multiplexer and its tool is installed
+---@field spawn fun(argv: string[], opts: ClaudeCodePaneSpawnOpts): any, string? Run argv in a new pane; returns its handle, or nil and an error
+---@field find? fun(): any The handle of a pane this Neovim started before the plugin was reloaded, or nil
+---@field status fun(handle: any): ClaudeCodePaneStatus? nil when the pane is gone
+---@field hide fun(handle: any): boolean Take the pane off screen and keep Claude running
+---@field show fun(handle: any, placement: ClaudeCodePanePlacement): boolean Put a hidden pane back beside Neovim
+---@field focus fun(handle: any): boolean
+---@field close fun(handle: any)
+---@field send fun(handle: any, text: string, submit: boolean): boolean Type `text` at Claude's prompt, then Enter when `submit`
+
+---Runs a program to completion, without a shell, and returns its exit code and output. stdout and stderr are kept
+---apart so that a warning on stderr cannot spoil JSON on stdout. Works on Neovim 0.8, which has no `vim.system`.
+---@param argv string[]
+---@param input string? Written to the program's stdin
+---@param timeout_ms number? Default 5000
+---@return integer code -1 when the program did not start, timed out or was interrupted (Ctrl-C)
+---@return string stdout
+---@return string stderr
+function M.run(argv, input, timeout_ms)
+  local stdout, stderr = {}, {}
+  local ok, job = pcall(vim.fn.jobstart, argv, {
+    stdout_buffered = true,
+    stderr_buffered = true,
+    on_stdout = function(_, data)
+      stdout = data or {}
+    end,
+    on_stderr = function(_, data)
+      stderr = data or {}
+    end,
+  })
+  if not ok or type(job) ~= "number" or job <= 0 then
+    return -1, "", "could not start " .. tostring(argv[1])
+  end
+  if input then
+    vim.fn.chansend(job, input)
+  end
+  vim.fn.chanclose(job, "stdin")
+  local code = vim.fn.jobwait({ job }, timeout_ms or 5000)[1]
+  if code < 0 then
+    -- -1 is the timeout, -2 a Ctrl-C during the wait. Either leaves the program running.
+    pcall(vim.fn.jobstop, job)
+    return -1, "", tostring(argv[1]) .. (code == -1 and " timed out" or " was interrupted")
+  end
+  return code, table.concat(stdout, "\n"), table.concat(stderr, "\n")
+end
+
+-- Sources the env file named by $0, deletes it, and runs the command. No apostrophe: Ghostty cannot start one.
+local ENV_LOADER = 'set -a; . "$0"; set +a; rm -f -- "$0"; exec "$@"'
+
+---Writes `env` to a file in Neovim's private temp directory (mode 0700) and returns `argv` wrapped in a shell that loads
+---it, so that no value becomes a process argument that another user could list with `ps`.
+---@param argv string[]
+---@param env table<string, string>
+---@return string[]? argv
+---@return string? path The env file, which the shell deletes
+---@return string? error
+local function with_env_file(argv, env)
+  local lines = {}
+  local keys = vim.tbl_keys(env)
+  table.sort(keys)
+  for _, key in ipairs(keys) do
+    if type(key) ~= "string" or not key:match("^[%a_][%w_]*$") then
+      return nil, nil, "not a valid environment variable name: " .. tostring(key)
+    end
+    lines[#lines + 1] = key .. "='" .. tostring(env[key]):gsub("'", "'\\''") .. "'"
+  end
+  local path = vim.fn.tempname()
+  local file, err = io.open(path, "w")
+  if not file then
+    return nil, nil, "could not write the environment file: " .. tostring(err)
+  end
+  file:write(table.concat(lines, "\n") .. "\n")
+  file:close()
+  local wrapped = { "/bin/sh", "-c", ENV_LOADER, path }
+  vim.list_extend(wrapped, argv)
+  return wrapped, path
+end
+
+---Builds a terminal provider that runs Claude in a pane that `backend` manages.
+---@param backend ClaudeCodePaneBackend
+---@return ClaudeCodeTerminalProvider
+function M.new(backend)
+  ---@type ClaudeCodeTerminalProvider
+  local provider = {}
+  local handle = nil
+  ---@type ClaudeCodeTerminalConfig
+  local term_config = {}
+
+  ---The status of our pane. Forgets a pane that is gone, and adopts one this Neovim started before a plugin reload.
+  ---@return ClaudeCodePaneStatus?
+  local function current_status()
+    if handle == nil and backend.find then
+      handle = backend.find()
+    end
+    if handle == nil then
+      return nil
+    end
+    local status = backend.status(handle)
+    if status == nil then
+      handle = nil
+    end
+    return status
+  end
+
+  ---@param config table
+  ---@return ClaudeCodePanePlacement
+  local function placement(config)
+    return {
+      side = config.split_side == "left" and "left" or "right",
+      width = config.split_width_percentage or 0.30,
+    }
+  end
+
+  local function close_on_exit()
+    vim.api.nvim_create_autocmd("VimLeavePre", {
+      group = vim.api.nvim_create_augroup("ClaudeCodePane_" .. backend.name, { clear = true }),
+      callback = function()
+        -- Claude would stay connected to a server that is about to stop, as the native terminal does not.
+        if handle ~= nil and backend.status(handle) ~= nil then
+          backend.close(handle)
+        end
+        handle = nil
+      end,
+    })
+  end
+
+  function provider.setup(config)
+    term_config = config or {}
+  end
+
+  ---@param cmd_string string
+  ---@param env_table table
+  ---@param config table
+  ---@param focus boolean?
+  function provider.open(cmd_string, env_table, config, focus)
+    focus = focus ~= false
+    config = config or term_config
+    local status = current_status()
+    if status ~= nil then
+      if status == "hidden" then
+        backend.show(handle, placement(config))
+      end
+      if focus then
+        backend.focus(handle)
+      end
+      return
+    end
+
+    local argv = utils.parse_command(cmd_string)
+    if #argv == 0 then
+      vim.notify("ClaudeCode: the Claude command is empty", vim.log.levels.ERROR)
+      return
+    end
+    -- The pane starts from the multiplexer's environment, not Neovim's. Run the `claude` that Neovim would run, with
+    -- Neovim's PATH, as the native terminal does.
+    local exe = vim.fn.exepath(argv[1])
+    if exe ~= "" then
+      argv[1] = exe
+    end
+    local env = {}
+    for key, value in pairs(env_table or {}) do
+      env[key] = value
+    end
+    if env.PATH == nil and vim.env.PATH then
+      env.PATH = vim.env.PATH
+    end
+
+    local wrapped, env_file, env_err = with_env_file(argv, env)
+    if wrapped == nil then
+      vim.notify("ClaudeCode: " .. tostring(env_err), vim.log.levels.ERROR)
+      return
+    end
+    local spawn_opts = placement(config) --[[@as ClaudeCodePaneSpawnOpts]]
+    spawn_opts.cwd = config.cwd or vim.fn.getcwd()
+    spawn_opts.focus = focus
+    spawn_opts.keep_open = config.auto_close == false
+    local new_handle, err = backend.spawn(wrapped, spawn_opts)
+    if new_handle == nil then
+      os.remove(env_file)
+      vim.notify(
+        string.format("ClaudeCode: could not open a %s pane: %s", backend.name, tostring(err)),
+        vim.log.levels.ERROR
+      )
+      return
+    end
+    handle = new_handle
+    close_on_exit()
+    logger.debug("terminal", "Opened a " .. backend.name .. " pane for Claude")
+  end
+
+  function provider.close()
+    if current_status() ~= nil then
+      backend.close(handle)
+    end
+    handle = nil
+  end
+
+  ---Shows a hidden pane with focus, hides a visible one, and opens one when there is none.
+  function provider.simple_toggle(cmd_string, env_table, config)
+    local status = current_status()
+    if status == "visible" then
+      backend.hide(handle)
+    else
+      provider.open(cmd_string, env_table, config, true)
+    end
+  end
+
+  ---Neovim has the focus whenever this runs from one of its keys, so it always moves focus to the pane.
+  function provider.focus_toggle(cmd_string, env_table, config)
+    provider.open(cmd_string, env_table, config, true)
+  end
+
+  function provider.toggle(cmd_string, env_table, config)
+    provider.simple_toggle(cmd_string, env_table, config)
+  end
+
+  ---Shows a hidden pane without focus. Without a command it cannot start one.
+  function provider.ensure_visible()
+    if current_status() == "hidden" then
+      backend.show(handle, placement(term_config))
+    end
+  end
+
+  ---Claude does not run in a Neovim buffer.
+  function provider.get_active_bufnr()
+    return nil
+  end
+
+  function provider.is_available()
+    return backend.available()
+  end
+
+  ---@param text string Text with "\n" line breaks only
+  ---@param submit boolean
+  ---@return boolean
+  function provider.send_text(text, submit)
+    if current_status() == nil then
+      logger.warn("terminal", "Cannot send text: no Claude " .. backend.name .. " pane is running.")
+      return false
+    end
+    if not backend.send(handle, text, submit) then
+      logger.warn("terminal", "Cannot send text: the " .. backend.name .. " pane did not take it.")
+      return false
+    end
+    return true
+  end
+
+  return provider
+end
+
+return M

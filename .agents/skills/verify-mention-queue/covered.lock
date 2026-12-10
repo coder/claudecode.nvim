@@ -8,7 +8,7 @@ site lua/claudecode/config.lua: queue_timeout = 5000, -- Unused, kept so that co
 site lua/claudecode/config.lua: type(config.connection_timeout) == "number" and config.connection_timeout > 0, @ function M.validate(config)
 site lua/claudecode/config.lua: type(config.connection_wait_delay) == "number" and config.connection_wait_delay >= 0, @ function M.validate(config)
 == lua/claudecode/init.lua
-file lua/claudecode/init.lua db4b58226c39fd20
+file lua/claudecode/init.lua e23305226780f84d
 block is_connected           21c035c32b5cee13
 block until_ready            cd0663523297ab20
 block start_timer            067cb9333a8fbff9

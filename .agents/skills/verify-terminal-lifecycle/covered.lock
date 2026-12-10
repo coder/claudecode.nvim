@@ -1,6 +1,6 @@
 == lua/claudecode/init.lua
-file lua/claudecode/init.lua db4b58226c39fd20
-block user_commands          cb431d84207039e1
+file lua/claudecode/init.lua e23305226780f84d
+block user_commands          8f38ba226c08c47a
 block send_at_mention        508de16084cc702a
 site lua/claudecode/init.lua: terminal.close() @ function M._create_commands()
 site lua/claudecode/init.lua: terminal.ensure_visible() @ function M.send_at_mention(file_path, start_line, end_line, context)
@@ -11,9 +11,9 @@ site lua/claudecode/init.lua: terminal.open({}, cmd_args) @ function M._create_c
 site lua/claudecode/init.lua: terminal.simple_toggle() @ function M._ensure_terminal_visible_if_connected()
 site lua/claudecode/init.lua: terminal.simple_toggle({}, cmd_args) @ function M._create_commands()
 == lua/claudecode/terminal.lua
-file lua/claudecode/terminal.lua e0d698185e5906cc
+file lua/claudecode/terminal.lua 95feef3ff970e955
 block load_provider          6054d44a8928401c
-block get_provider           f04cd4256840da00
+block get_provider           c2297ac39acb7564
 block ensure_visible         14c1de4d02f650ed
 block term_open              6e952d7deb8ce28e
 block term_close             7dd2149a13205124
@@ -30,8 +30,10 @@ site lua/claudecode/terminal.lua: local function get_provider() @ local function
 site lua/claudecode/terminal.lua: local function load_provider(provider_name) @ local function load_provider(provider_name)
 site lua/claudecode/terminal.lua: local native_provider = load_provider("native") @ local function get_provider()
 site lua/claudecode/terminal.lua: local none_provider = load_provider("none") @ local function get_provider()
+site lua/claudecode/terminal.lua: local pane_provider = load_provider(defaults.provider) @ local function get_provider()
 site lua/claudecode/terminal.lua: local provider = get_provider() @ function M._get_managed_terminal_for_test()
 site lua/claudecode/terminal.lua: local provider = get_provider() @ function M.hide_float(tab)
+site lua/claudecode/terminal.lua: local provider = get_provider() @ function M.send_to_terminal(text, opts)
 site lua/claudecode/terminal.lua: local provider = get_provider() @ local function ensure_terminal_visible_no_focus(opts_override, cmd_args)
 site lua/claudecode/terminal.lua: local snacks_provider = load_provider("snacks") @ local function get_provider()
 site lua/claudecode/terminal.lua: local snacks_provider = load_provider("snacks") @ local function get_provider()

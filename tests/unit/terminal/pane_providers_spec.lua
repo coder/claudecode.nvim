@@ -1,0 +1,577 @@
+-- Tests for the multiplexer pane providers (`rex`, `ghostty`) and the pane core they share.
+-- Each `rex`, `osascript` or `ps` run goes to a fake process table: the test records its argv and stdin and answers it.
+require("tests.busted_setup")
+
+describe("multiplexer pane providers", function()
+  local original_vim
+  local runs -- every program the provider ran: { argv = {...}, input = "..." }
+  local responder -- function(argv, input) -> code, stdout, stderr
+  local notifications
+  local autocmds
+  local warnings
+  local stopped -- jobs that were stopped
+  local tempfiles -- every file vim.fn.tempname named
+
+  local ENV_LOADER = 'set -a; . "$0"; set +a; rm -f -- "$0"; exec "$@"'
+
+  local function read_file(path)
+    local file = io.open(path, "r")
+    if not file then
+      return nil
+    end
+    local content = file:read("*a")
+    file:close()
+    return content
+  end
+
+  ---The env file that the `/bin/sh` wrapper in `argv` loads.
+  local function env_file_of(argv)
+    for i, arg in ipairs(argv) do
+      if arg == "/bin/sh" then
+        return argv[i + 3]
+      end
+    end
+  end
+
+  local function joined(run)
+    return table.concat(run.argv, " ")
+  end
+
+  ---The runs whose argv contains `word` as one element.
+  local function runs_with(word)
+    local found = {}
+    for _, run in ipairs(runs) do
+      for _, arg in ipairs(run.argv) do
+        if arg == word then
+          found[#found + 1] = run
+          break
+        end
+      end
+    end
+    return found
+  end
+
+  local function has_arg(run, value)
+    for _, arg in ipairs(run.argv) do
+      if arg == value then
+        return true
+      end
+    end
+    return false
+  end
+
+  local function split_lines(text)
+    local lines = {}
+    for line in (text .. "\n"):gmatch("(.-)\n") do
+      lines[#lines + 1] = line
+    end
+    return lines
+  end
+
+  before_each(function()
+    original_vim = _G.vim
+    runs, notifications, autocmds, warnings, stopped, tempfiles = {}, {}, {}, {}, {}, {}
+    responder = function()
+      return 0, "", ""
+    end
+
+    local jobs, next_job = {}, 1
+    _G.vim = {
+      env = { REX_SESSION = "session:s", REX_BLOCK = "block:nvim", PATH = "/nvim/path", TERM_PROGRAM = "ghostty" },
+      log = { levels = { DEBUG = 0, INFO = 1, WARN = 2, ERROR = 3 } },
+      notify = function(msg, level)
+        notifications[#notifications + 1] = { msg = msg, level = level }
+      end,
+      json = { encode = _G.json_encode, decode = _G.json_decode },
+      list_extend = function(dst, src)
+        for _, v in ipairs(src) do
+          dst[#dst + 1] = v
+        end
+        return dst
+      end,
+      tbl_keys = function(t)
+        local keys = {}
+        for k in pairs(t) do
+          keys[#keys + 1] = k
+        end
+        return keys
+      end,
+      trim = function(s)
+        return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+      end,
+      api = {
+        nvim_create_augroup = function(name)
+          return name
+        end,
+        nvim_create_autocmd = function(event, opts)
+          autocmds[#autocmds + 1] = { event = event, opts = opts }
+        end,
+      },
+      fn = {
+        getpid = function()
+          return 4242
+        end,
+        getcwd = function()
+          return "/project"
+        end,
+        tempname = function()
+          local path = os.tmpname()
+          tempfiles[#tempfiles + 1] = path
+          return path
+        end,
+        exepath = function(name)
+          return name == "claude" and "/bin/claude" or ""
+        end,
+        executable = function()
+          return 1
+        end,
+        has = function(feature)
+          return feature == "mac" and 1 or 0
+        end,
+        jobstart = function(argv, opts)
+          local id = next_job
+          next_job = next_job + 1
+          jobs[id] = { argv = argv, opts = opts, input = nil }
+          return id
+        end,
+        chansend = function(id, data)
+          jobs[id].input = (jobs[id].input or "") .. data
+        end,
+        chanclose = function() end,
+        jobstop = function(id)
+          stopped[#stopped + 1] = id
+        end,
+        jobwait = function(ids)
+          local job = jobs[ids[1]]
+          runs[#runs + 1] = { argv = job.argv, input = job.input }
+          local code, stdout, stderr = responder(job.argv, job.input)
+          if code >= 0 then
+            job.opts.on_stdout(ids[1], split_lines(stdout or ""))
+            job.opts.on_stderr(ids[1], split_lines(stderr or ""))
+          end
+          return { code }
+        end,
+      },
+    }
+
+    package.loaded["claudecode.logger"] = {
+      debug = function() end,
+      info = function() end,
+      error = function() end,
+      warn = function(_, msg)
+        warnings[#warnings + 1] = msg
+      end,
+    }
+    for _, name in ipairs({ "pane", "rex", "ghostty" }) do
+      package.loaded["claudecode.terminal." .. name] = nil
+    end
+  end)
+
+  after_each(function()
+    _G.vim = original_vim
+    package.loaded["claudecode.logger"] = nil
+    for _, path in ipairs(tempfiles) do
+      os.remove(path)
+    end
+  end)
+
+  describe("run", function()
+    it("stops a program that Ctrl-C interrupted, and one that timed out", function()
+      local pane = require("claudecode.terminal.pane")
+      responder = function()
+        return -2
+      end
+      local code, stdout, stderr = pane.run({ "slow" })
+      assert.are.same({ -1, "", "slow was interrupted" }, { code, stdout, stderr })
+      responder = function()
+        return -1
+      end
+      code, stdout, stderr = pane.run({ "slow" })
+      assert.are.same({ -1, "", "slow timed out" }, { code, stdout, stderr })
+      assert.are.same({ 1, 2 }, stopped)
+    end)
+  end)
+
+  local config = { split_side = "right", split_width_percentage = 0.4, auto_close = true, cwd = nil }
+
+  describe("rex", function()
+    local rex
+    -- The fake Rex server: one block per label, with its placement.
+    local blocks
+
+    before_each(function()
+      blocks = {}
+      responder = function(argv, input)
+        local command = argv[3]
+        if command == "split" then
+          blocks["block:claude"] = "placed"
+          return 0, '{"anchor_id":"block:nvim","block_ids":["block:claude"],"split_ids":["split:1"],"revision":2}'
+        elseif command == "block" and argv[4] == "inspect" then
+          local placement = blocks[argv[7]]
+          if placement == nil then
+            return 1, "", "not found"
+          end
+          return 0, '{"block":{"block_id":"' .. argv[7] .. '","placement":"' .. placement .. '"}}'
+        elseif command == "block" and argv[4] == "ls" then
+          local list = {}
+          for id in pairs(blocks) do
+            list[#list + 1] = '{"block_id":"' .. id .. '","label":"claudecode:4242"}'
+          end
+          return 0, '{"blocks":[' .. table.concat(list, ",") .. "]}"
+        elseif command == "block" and argv[4] == "close" then
+          blocks[argv[7]] = nil
+        elseif command == "api" then
+          local params = _G.json_decode(argv[8])
+          blocks[params.block_id] = argv[7] == "session.detach_block" and "detached" or "placed"
+        end
+        return 0, "", ""
+      end
+      rex = require("claudecode.terminal.rex")
+      rex.setup(config)
+    end)
+
+    it("is available only inside Rex", function()
+      assert.is_true(rex.is_available())
+      vim.env.REX_BLOCK = nil
+      assert.is_false(rex.is_available())
+    end)
+
+    it("splits Neovim's block with the placement and runs Neovim's claude with the env from a file", function()
+      rex.open("claude --resume", { CLAUDE_CODE_SSE_PORT = "1234", ENABLE_IDE_INTEGRATION = "true" }, config, true)
+
+      local split = runs_with("split")[1]
+      local env_file = env_file_of(split.argv)
+      assert.are.same({
+        "rex",
+        "--autostart=false",
+        "split",
+        "-s",
+        "session:s",
+        "-b",
+        "block:nvim",
+        "--split=right",
+        "--ratio",
+        "40",
+        "--focus=true",
+        "--label",
+        "claudecode:4242",
+        "--cwd",
+        "/project",
+        "--json",
+        "--",
+        "/bin/sh",
+        "-c",
+        ENV_LOADER,
+        env_file,
+        "/bin/claude",
+        "--resume",
+      }, split.argv)
+      assert.are.equal(tempfiles[1], env_file)
+      assert.are.equal(
+        "CLAUDE_CODE_SSE_PORT='1234'\nENABLE_IDE_INTEGRATION='true'\nPATH='/nvim/path'\n",
+        read_file(env_file)
+      )
+      assert.are.equal("VimLeavePre", autocmds[1].event)
+    end)
+
+    it("quotes an apostrophe in an env value for the shell", function()
+      rex.open("claude", { NOTE = "it's" }, config, true)
+      local env_file = env_file_of(runs_with("split")[1].argv)
+      assert.is_truthy(read_file(env_file):find("NOTE='it'\\''s'\n", 1, true))
+    end)
+
+    it("refuses an env name the shell cannot set", function()
+      rex.open("claude", { ["BAD NAME"] = "x" }, config, true)
+      assert.are.equal(0, #runs_with("split"))
+      assert.are.equal(vim.log.levels.ERROR, notifications[1].level)
+      assert.is_truthy(notifications[1].msg:match("BAD NAME"))
+    end)
+
+    it("keeps the block open after Claude exits when auto_close is false", function()
+      rex.open("claude", {}, { split_side = "left", split_width_percentage = 0.3, auto_close = false }, false)
+      local split = runs_with("split")[1]
+      assert.is_true(has_arg(split, "--keep-open"))
+      assert.is_true(has_arg(split, "--split=left"))
+      assert.is_true(has_arg(split, "--focus=false"))
+    end)
+
+    it("focuses a running block instead of starting another", function()
+      rex.open("claude", {}, config, true)
+      rex.open("claude", {}, config, true)
+      assert.are.equal(1, #runs_with("split"))
+      assert.are.equal("rex --autostart=false focus -s session:s block:claude", joined(runs_with("focus")[1]))
+    end)
+
+    it("detaches the block to hide it and places it beside Neovim again to show it", function()
+      rex.open("claude", {}, config, true)
+      rex.simple_toggle("claude", {}, config)
+      assert.are.equal("detached", blocks["block:claude"])
+
+      rex.simple_toggle("claude", {}, config)
+      assert.are.equal("placed", blocks["block:claude"])
+      local move = runs_with("session.move_block")[1]
+      local params = _G.json_decode(move.argv[8])
+      assert.are.equal("block:nvim", params.anchor_block_id)
+      assert.are.equal("after", params.side)
+      assert.are.equal(0.6, params.ratio)
+      assert.are.equal(1, #runs_with("split"))
+    end)
+
+    it("puts a left pane before Neovim with its own share as the ratio", function()
+      local left = { split_side = "left", split_width_percentage = 0.3, auto_close = true }
+      rex.open("claude", {}, left, true)
+      rex.simple_toggle("claude", {}, left)
+      rex.simple_toggle("claude", {}, left)
+      local params = _G.json_decode(runs_with("session.move_block")[1].argv[8])
+      assert.are.equal("before", params.side)
+      assert.are.equal(0.3, params.ratio)
+    end)
+
+    it("shows a hidden block without focus on ensure_visible", function()
+      rex.open("claude", {}, config, true)
+      rex.simple_toggle("claude", {}, config)
+      local focus_runs = #runs_with("focus")
+      rex.ensure_visible()
+      assert.are.equal("placed", blocks["block:claude"])
+      assert.are.equal(focus_runs, #runs_with("focus"))
+    end)
+
+    it("starts a new block when Claude's block is gone", function()
+      rex.open("claude", {}, config, true)
+      blocks = {}
+      rex.open("claude", {}, config, true)
+      assert.are.equal(2, #runs_with("split"))
+    end)
+
+    it("adopts the block a reloaded plugin started, by its label", function()
+      blocks["block:old"] = "placed"
+      rex.simple_toggle("claude", {}, config)
+      assert.are.equal(0, #runs_with("split"))
+      assert.are.equal("detached", blocks["block:old"])
+    end)
+
+    it("types the same bytes as the native terminal", function()
+      rex.open("claude", {}, config, true)
+      assert.is_true(rex.send_text("hello", true))
+      assert.is_true(rex.send_text("a\nb", false))
+      local sends = runs_with("send")
+      assert.are.equal("rex --autostart=false send -s session:s -b block:claude", joined(sends[1]))
+      assert.are.equal("hello\r", sends[1].input)
+      assert.are.equal("\27[200~a\nb\27[201~", sends[2].input)
+    end)
+
+    it("does not send without a running block", function()
+      assert.is_false(rex.send_text("hello", true))
+      assert.are.equal(0, #runs_with("send"))
+      assert.is_truthy(warnings[1]:match("no Claude rex pane"))
+    end)
+
+    it("closes the block on close and when Neovim exits", function()
+      rex.open("claude", {}, config, true)
+      rex.close()
+      assert.is_nil(blocks["block:claude"])
+
+      rex.open("claude", {}, config, true)
+      autocmds[#autocmds].opts.callback()
+      assert.is_nil(blocks["block:claude"])
+    end)
+
+    it("reports a failed split", function()
+      responder = function(argv)
+        if argv[3] == "split" then
+          return 1, "", "conflict: too many blocks"
+        end
+        return 1, "", ""
+      end
+      rex.open("claude", {}, config, true)
+      assert.are.equal(vim.log.levels.ERROR, notifications[1].level)
+      assert.is_truthy(notifications[1].msg:match("too many blocks"))
+      -- No shell will load and delete the env file.
+      assert.is_nil(read_file(tempfiles[1]))
+    end)
+  end)
+
+  describe("ghostty", function()
+    local ghostty
+    local terminals -- id -> pid; 0 for a split whose program exited
+    local zoom -- whether Neovim's split is zoomed over Claude's
+    local spawn_code -- the exit code of the split script
+
+    local function script_of(run)
+      return run.input or ""
+    end
+
+    local function osascript_runs(pattern)
+      local found = {}
+      for _, run in ipairs(runs_with("osascript")) do
+        if script_of(run):find(pattern, 1, true) then
+          found[#found + 1] = run
+        end
+      end
+      return found
+    end
+
+    before_each(function()
+      terminals, zoom, spawn_code = {}, false, 0
+      responder = function(argv, input)
+        if argv[1] == "ps" then
+          -- Neovim's server has no tty; its parent, the TUI, has one.
+          if argv[5] == "4242" then
+            return 0, "??       4000\n"
+          end
+          return 0, "ttys005  3999\n"
+        elseif argv[1] == "stty" then
+          -- Neovim fills 287 columns alone, and shares them with Claude side by side. Zoomed, Claude keeps its width.
+          local alone = zoom or terminals["CLAUDE-ID"] == nil
+          local cols = (argv[3] == "/dev/ttys005" and alone) and 287 or 143
+          return 0, "68 " .. cols .. "\n"
+        end
+        if input:find("new surface configuration", 1, true) then
+          if spawn_code ~= 0 then
+            return spawn_code
+          end
+          terminals["CLAUDE-ID"] = 77
+          return 0, "CLAUDE-ID\n/dev/ttys006\nNVIM-ID\n"
+        elseif input:find("pid of terminal id", 1, true) then
+          local pid = terminals[argv[3]]
+          return 0, tostring(pid == nil and -1 or pid) .. "\n"
+        elseif input:find("close terminal", 1, true) then
+          terminals[argv[3]] = nil
+        elseif input:find("toggle_split_zoom", 1, true) then
+          zoom = not zoom
+        end
+        return 0, ""
+      end
+      ghostty = require("claudecode.terminal.ghostty")
+      ghostty.setup(config)
+    end)
+
+    it("is available only in Ghostty on macOS", function()
+      assert.is_true(ghostty.is_available())
+      vim.env.TERM_PROGRAM = "WezTerm"
+      assert.is_false(ghostty.is_available())
+    end)
+
+    it("splits the terminal with Neovim's tty and passes every value as an argument", function()
+      ghostty.open("claude --model 'opus 5'", { CLAUDE_CODE_SSE_PORT = "1234" }, config, true)
+
+      local spawn = osascript_runs("new surface configuration")[1]
+      local env_file = tempfiles[1]
+      assert.are.same({
+        "osascript",
+        "-",
+        "/dev/ttys005",
+        "'/bin/sh' '-c' '" .. ENV_LOADER .. "' '" .. env_file .. "' '/bin/claude' '--model' 'opus 5'",
+        "/project",
+        "right",
+        "0",
+      }, spawn.argv)
+      assert.are.equal("CLAUDE_CODE_SSE_PORT='1234'\nPATH='/nvim/path'\n", read_file(env_file))
+      assert.is_truthy(script_of(spawn):find('application id "com.mitchellh.ghostty"', 1, true))
+      -- Focus stays in the new split.
+      assert.are.equal(0, #osascript_runs("focus terminal"))
+    end)
+
+    it("gives focus back to Neovim's terminal when opened without focus", function()
+      ghostty.open("claude", {}, config, false)
+      local focus = osascript_runs("focus terminal")[1]
+      assert.are.equal("NVIM-ID", focus.argv[3])
+    end)
+
+    it("refuses an argument with an apostrophe, which Ghostty cannot start", function()
+      ghostty.open('claude --append-system-prompt "it\'s"', {}, config, true)
+      assert.are.equal(0, #osascript_runs("new surface configuration"))
+      assert.is_truthy(notifications[1].msg:match("apostrophe"))
+      assert.is_nil(read_file(tempfiles[1]))
+    end)
+
+    it("says how to allow the Automation prompt when the split times out", function()
+      spawn_code = -1
+      ghostty.open("claude", {}, config, true)
+      assert.are.equal(vim.log.levels.ERROR, notifications[1].level)
+      assert.is_truthy(notifications[1].msg:find("Privacy & Security > Automation", 1, true))
+    end)
+
+    it("zooms Neovim's split to hide Claude and zooms back to show it", function()
+      ghostty.open("claude", {}, config, true)
+      ghostty.simple_toggle("claude", {}, config)
+      assert.is_true(zoom)
+      ghostty.simple_toggle("claude", {}, config)
+      assert.is_false(zoom)
+      local zooms = osascript_runs("toggle_split_zoom")
+      assert.are.equal(2, #zooms)
+      assert.are.equal("NVIM-ID", zooms[1].argv[3])
+      assert.are.equal(1, #osascript_runs("new surface configuration"))
+    end)
+
+    it("sees a zoom made with Ghostty's own key, and unzooms to show Claude", function()
+      ghostty.open("claude", {}, config, true)
+      zoom = true
+      ghostty.simple_toggle("claude", {}, config)
+      assert.is_false(zoom)
+      assert.are.equal(1, #osascript_runs("toggle_split_zoom"))
+
+      zoom = true
+      ghostty.ensure_visible()
+      assert.is_false(zoom)
+    end)
+
+    it("forgets a split whose program exited", function()
+      ghostty.open("claude", {}, config, true)
+      terminals["CLAUDE-ID"] = 0
+      ghostty.open("claude", {}, config, true)
+      assert.are.equal(2, #osascript_runs("new surface configuration"))
+    end)
+
+    it("keeps a split whose program exited when auto_close is false, and closes it", function()
+      local keep = { split_side = "right", split_width_percentage = 0.4, auto_close = false }
+      ghostty.open("claude", {}, keep, true)
+      assert.are.equal("1", osascript_runs("new surface configuration")[1].argv[7])
+      terminals["CLAUDE-ID"] = 0
+      ghostty.open("claude", {}, keep, true)
+      assert.are.equal(1, #osascript_runs("new surface configuration"))
+      ghostty.close()
+      assert.is_nil(terminals["CLAUDE-ID"])
+    end)
+
+    it("sees a zoom over other splits in the tab, where Neovim fills more than its region", function()
+      ghostty.open("claude", {}, config, true)
+      ghostty.simple_toggle("claude", {}, config)
+      responder = (function(inner)
+        return function(argv, input)
+          if argv[1] == "stty" and argv[3] == "/dev/ttys005" and zoom then
+            return 0, "68 400\n"
+          end
+          return inner(argv, input)
+        end
+      end)(responder)
+      ghostty.simple_toggle("claude", {}, config)
+      assert.is_false(zoom)
+    end)
+
+    it("forgets a split that was closed", function()
+      ghostty.open("claude", {}, config, true)
+      terminals["CLAUDE-ID"] = nil
+      assert.is_false(ghostty.send_text("hello", true))
+    end)
+
+    it("pastes the text and presses Enter only to submit", function()
+      ghostty.open("claude", {}, config, true)
+      assert.is_true(ghostty.send_text("a\nb", true))
+      assert.is_true(ghostty.send_text("c", false))
+      local inputs = osascript_runs("input text")
+      assert.are.same({ "CLAUDE-ID", "a\nb" }, { inputs[1].argv[3], inputs[1].argv[4] })
+      assert.is_truthy(script_of(inputs[1]):find('send key "enter"', 1, true))
+      assert.is_nil(script_of(inputs[2]):find('send key "enter"', 1, true))
+    end)
+
+    it("unzooms before it closes a hidden split", function()
+      ghostty.open("claude", {}, config, true)
+      ghostty.simple_toggle("claude", {}, config)
+      ghostty.close()
+      assert.are.equal(2, #osascript_runs("toggle_split_zoom"))
+      assert.is_false(zoom)
+      assert.is_nil(terminals["CLAUDE-ID"])
+    end)
+  end)
+end)

@@ -1,0 +1,158 @@
+--- Rex terminal provider: runs Claude Code in a Rex block beside the block that runs Neovim, through the `rex` CLI.
+--- Hiding detaches the block, which keeps Claude running, and showing places it beside Neovim again.
+---@module 'claudecode.terminal.rex'
+
+local pane = require("claudecode.terminal.pane")
+
+---@type ClaudeCodePaneBackend
+local backend = { name = "rex" }
+
+---Neovim's own block and session. Rex sets both in every terminal it starts.
+local function location()
+  local session, block = vim.env.REX_SESSION, vim.env.REX_BLOCK
+  if session == nil or session == "" or block == nil or block == "" then
+    return nil, nil
+  end
+  return session, block
+end
+
+---The label marks the block as the one this Neovim started, so that a reloaded plugin finds it again.
+local function label()
+  return "claudecode:" .. tostring(vim.fn.getpid())
+end
+
+---Runs `rex` without letting it start a server: one that is missing is not the one Neovim runs in.
+---@param args string[]
+---@param input string?
+local function rex(args, input)
+  local argv = { "rex", "--autostart=false" }
+  vim.list_extend(argv, args)
+  return pane.run(argv, input)
+end
+
+---@param method string
+---@param params table
+---@return boolean
+local function api_call(method, params)
+  local session = location()
+  return rex({ "api", "call", "-s", session, method, vim.json.encode(params) }) == 0
+end
+
+function backend.available()
+  local session = location()
+  return session ~= nil and vim.fn.executable("rex") == 1
+end
+
+function backend.spawn(argv, opts)
+  local session, anchor = location()
+  if session == nil then
+    return nil, "REX_SESSION and REX_BLOCK are not set: Neovim does not run in Rex"
+  end
+  local ratio = math.min(99, math.max(1, math.floor(opts.width * 100 + 0.5)))
+  local args = {
+    "split",
+    "-s",
+    session,
+    "-b",
+    anchor,
+    "--split=" .. opts.side,
+    "--ratio",
+    tostring(ratio),
+    "--focus=" .. tostring(opts.focus),
+    "--label",
+    label(),
+    "--cwd",
+    opts.cwd,
+    "--json",
+  }
+  if opts.keep_open then
+    args[#args + 1] = "--keep-open"
+  end
+  args[#args + 1] = "--"
+  vim.list_extend(args, argv)
+
+  local code, stdout, stderr = rex(args)
+  if code ~= 0 then
+    return nil, stderr ~= "" and stderr or ("rex split exited with " .. code)
+  end
+  local ok, result = pcall(vim.json.decode, stdout)
+  local block = ok and type(result) == "table" and type(result.block_ids) == "table" and result.block_ids[1]
+  if type(block) ~= "string" then
+    return nil, "rex split did not return a block ID"
+  end
+  return block
+end
+
+function backend.find()
+  local session = location()
+  if session == nil then
+    return nil
+  end
+  local code, stdout = rex({ "block", "ls", "-s", session, "--json" })
+  local ok, result = pcall(vim.json.decode, stdout)
+  if code ~= 0 or not ok or type(result) ~= "table" or type(result.blocks) ~= "table" then
+    return nil
+  end
+  local wanted = label()
+  for _, block in ipairs(result.blocks) do
+    if type(block) == "table" and block.label == wanted and type(block.block_id) == "string" then
+      return block.block_id
+    end
+  end
+  return nil
+end
+
+function backend.status(block)
+  local session = location()
+  local code, stdout = rex({ "block", "inspect", "-s", session, block, "--json" })
+  if code ~= 0 then
+    return nil
+  end
+  local ok, result = pcall(vim.json.decode, stdout)
+  if not ok or type(result) ~= "table" or type(result.block) ~= "table" then
+    return nil
+  end
+  return result.block.placement == "detached" and "hidden" or "visible"
+end
+
+function backend.hide(block)
+  return api_call("session.detach_block", { block_id = block })
+end
+
+function backend.show(block, placement)
+  local _, anchor = location()
+  local left = placement.side == "left"
+  return api_call("session.move_block", {
+    block_id = block,
+    anchor_block_id = anchor,
+    direction = "horizontal",
+    side = left and "before" or "after",
+    -- The ratio is the share of the left part.
+    ratio = left and placement.width or (1 - placement.width),
+  })
+end
+
+function backend.focus(block)
+  local session = location()
+  return rex({ "focus", "-s", session, block }) == 0
+end
+
+function backend.close(block)
+  local session = location()
+  rex({ "block", "close", "-s", session, block })
+end
+
+function backend.send(block, text, submit)
+  local session = location()
+  -- The same bytes the native terminal writes: a bracketed paste keeps line breaks from submitting early.
+  local payload = text
+  if text:find("\n", 1, true) then
+    payload = "\27[200~" .. text .. "\27[201~"
+  end
+  if submit then
+    payload = payload .. "\r"
+  end
+  return rex({ "send", "-s", session, "-b", block }, payload) == 0
+end
+
+return pane.new(backend)

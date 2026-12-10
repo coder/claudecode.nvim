@@ -32,6 +32,8 @@ M.defaults = defaults
 
 -- Lazy load providers
 local providers = {}
+-- The pane providers (rex, ghostty) that were configured but are not available, so the fallback is reported once.
+local warned_unavailable = {}
 
 ---Loads a terminal provider module
 ---@param provider_name string The name of the provider to load
@@ -165,6 +167,22 @@ local function get_provider()
           "'external' provider configured, but provider_opts.external_terminal_cmd not properly set. Falling back to 'native'."
         )
       end
+    end
+  elseif defaults.provider == "rex" or defaults.provider == "ghostty" then
+    local pane_provider = load_provider(defaults.provider)
+    if pane_provider and pane_provider.is_available() then
+      return pane_provider
+    end
+    -- Every terminal call looks the provider up, so say it once: Neovim does not move into Rex or Ghostty later.
+    if not warned_unavailable[defaults.provider] then
+      warned_unavailable[defaults.provider] = true
+      local where = defaults.provider == "rex"
+          and "Neovim does not run in Rex (REX_SESSION/REX_BLOCK unset) or `rex` is not on PATH"
+        or "Neovim does not run in Ghostty on macOS (TERM_PROGRAM is not 'ghostty')"
+      logger.warn(
+        "terminal",
+        "'" .. defaults.provider .. "' provider configured, but " .. where .. ". Falling back to 'native'."
+      )
     end
   elseif defaults.provider == "native" then
     -- noop, will use native provider as default below
@@ -482,7 +500,16 @@ function M.setup(user_term_config, p_terminal_cmd, p_env)
         )
       end
     elseif k == "provider" then
-      if type(v) == "table" or v == "snacks" or v == "native" or v == "external" or v == "auto" or v == "none" then
+      if
+        type(v) == "table"
+        or v == "snacks"
+        or v == "native"
+        or v == "external"
+        or v == "auto"
+        or v == "none"
+        or v == "rex"
+        or v == "ghostty"
+      then
         defaults.provider = v
       else
         -- A rejected value leaves `defaults.provider` as it was: "auto" until a valid value is set. Say so.
@@ -675,9 +702,9 @@ end
 ---Sends raw text to the running Claude Code terminal's job channel, as if it were
 ---typed at the prompt. By default a trailing carriage return submits the line.
 ---
----Only works for the in-editor providers ("native"/"snacks"). The "external" and
----"none" providers run Claude outside Neovim and expose no buffer, so this warns and
----returns false. This function is synchronous and does NOT open the terminal: it
+---Works for the in-editor providers ("native"/"snacks") and for the providers that run
+---Claude in a multiplexer pane ("rex"/"ghostty"), which type into that pane. The
+---"external" and "none" providers have no handle on Claude, so this warns and returns false. This function is synchronous and does NOT open the terminal: it
 ---requires one to already be running, otherwise it warns and returns false. The
 ---`:ClaudeCodeSendText` command is a thin wrapper around this.
 ---
@@ -688,7 +715,7 @@ end
 ---so the `fix_streamed_paste` shim is irrelevant here.
 ---@param text string The text to send. Must be a non-empty string.
 ---@param opts { submit?: boolean, focus?: boolean }? `submit` (default true) appends a carriage return so Claude submits the line; `focus` (default false) focuses the terminal after a successful send.
----@return boolean success Whether the text was written to a terminal channel.
+---@return boolean success Whether the text was written to a terminal channel or pane.
 function M.send_to_terminal(text, opts)
   local logger = require("claudecode.logger")
 
@@ -700,7 +727,23 @@ function M.send_to_terminal(text, opts)
   opts = opts or {}
   local submit = opts.submit ~= false
 
-  local bufnr = M.get_active_terminal_bufnr()
+  -- Normalize line endings so the ONLY submit byte is the trailing CR added below.
+  -- A bare "\r" is Enter at Claude's prompt, so any interior CR (e.g. CRLF or old-Mac
+  -- text from a programmatic caller) would otherwise fire one or more premature submits
+  -- -- the exact failure mode the bracketed-paste wrapping exists to prevent.
+  local normalized = (text:gsub("\r\n", "\n"):gsub("\r", "\n"))
+
+  -- A provider that runs Claude in a multiplexer pane (rex, ghostty) types into that pane itself.
+  local provider = get_provider()
+  if provider.send_text then
+    local sent = provider.send_text(normalized, submit) == true
+    if sent and opts.focus then
+      M.open()
+    end
+    return sent
+  end
+
+  local bufnr = provider.get_active_bufnr()
   if not bufnr or not vim.api.nvim_buf_is_valid(bufnr) then
     local provider_name = type(defaults.provider) == "string" and defaults.provider or "custom"
     if provider_name == "none" or provider_name == "external" then
@@ -708,7 +751,7 @@ function M.send_to_terminal(text, opts)
         "terminal",
         string.format(
           "Cannot send text: terminal.provider=%q runs Claude outside Neovim, so there is no pane to "
-            .. "write to. Use the 'native' or 'snacks' provider to send text programmatically.",
+            .. "write to. Use the 'native', 'snacks', 'rex' or 'ghostty' provider to send text programmatically.",
           provider_name
         )
       )
@@ -728,12 +771,6 @@ function M.send_to_terminal(text, opts)
     logger.warn("terminal", "Cannot send text: no terminal job channel for buffer " .. tostring(bufnr))
     return false
   end
-
-  -- Normalize line endings so the ONLY submit byte is the trailing CR added below.
-  -- A bare "\r" is Enter at Claude's prompt, so any interior CR (e.g. CRLF or old-Mac
-  -- text from a programmatic caller) would otherwise fire one or more premature submits
-  -- -- the exact failure mode the bracketed-paste wrapping exists to prevent.
-  local normalized = (text:gsub("\r\n", "\n"):gsub("\r", "\n"))
 
   local payload = normalized
   if string.find(normalized, "\n", 1, true) then
