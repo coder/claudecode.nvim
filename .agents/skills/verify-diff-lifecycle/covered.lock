@@ -188,7 +188,7 @@ file lua/claudecode/terminal/snacks.lua 154059961dfa8a1a
 == lua/claudecode/tools/check_document_dirty.lua
 file lua/claudecode/tools/check_document_dirty.lua 8aae0e85c2f4d383
 == lua/claudecode/tools/close_all_diff_tabs.lua
-file lua/claudecode/tools/close_all_diff_tabs.lua 30e0534fd21df6e6
+file lua/claudecode/tools/close_all_diff_tabs.lua 830bcecf74c0191e
 block close_all_tool         8a83fdac94646751
 site lua/claudecode/tools/close_all_diff_tabs.lua: local closed_count = diff.close_all_diffs("closeAllDiffTabs tool", client and client.id or nil) @ local function handler(params, client)
 == lua/claudecode/tools/close_tab.lua

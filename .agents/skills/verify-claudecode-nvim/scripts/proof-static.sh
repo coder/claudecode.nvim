@@ -27,7 +27,8 @@
 # of PORT, SID, NVIM_PID or NODE_DIR without a $ (`let`, `(( ))`, `${#PORT}`). A source after `builtin`, `command` or `eval`, in
 # backticks, or in a quoted string that starts with it, and an inline span that a line break splits are seen. The docs must exist:
 # a missing SKILL.md or features/*.md fails every case that reads them.
-# Prints one `ok <case>` per case, or `FAIL <case>: <reason>` and exits 1, and ends with `CASES <n>`.
+# Prints one `ok <case>` per case, or `FAIL <case>: <reason>` and exits 1, and ends with `CASES <n>`. Outside CI, a case that
+# needs a tool this system lacks prints `skip <case>: <reason>` and does not count.
 set -euo pipefail
 V="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/vcn.sh"
 TMP=$(mktemp -d)
@@ -494,6 +495,13 @@ SAMPLES
 doc_recipe_case() {
   local name=doc-recipe file recipe dir no_out no_work loose out_want work_want rtmp repo got bad rc i bad_dirs bad_names
   need_docs "$name"
+  # vcn.sh checks its state dir with GNU `realpath -ez` and `stat -c`. macOS has BSD ones, so get refuses every state dir
+  # there. The skill runs on Linux, and CI must run this case.
+  if ! realpath -ez -- / >/dev/null 2>&1 || ! stat -c %u -- / >/dev/null 2>&1; then
+    [[ -z ${CI:-} ]] || fail "$name" "vcn.sh needs GNU realpath and stat, and this CI runner has none"
+    echo "skip $name: vcn.sh needs GNU realpath and stat (Linux), and this system has none"
+    return
+  fi
   rtmp=$(realpath -- "$TMP")/a:b
   mkdir -m 700 -- "$rtmp"
   repo=$(realpath -- "$skill/../../..")
