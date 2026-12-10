@@ -7,7 +7,8 @@ local M = {}
 local logger = require("claudecode.logger")
 local utils = require("claudecode.utils")
 
----@alias ClaudeCodePaneStatus "visible"|"hidden"
+---"unknown" when the multiplexer could not be asked: the pane may still run, so the provider keeps it and starts no other.
+---@alias ClaudeCodePaneStatus "visible"|"hidden"|"unknown"
 
 ---@class ClaudeCodePanePlacement
 ---@field side "left"|"right" Where the pane goes beside Neovim's pane
@@ -23,7 +24,7 @@ local utils = require("claudecode.utils")
 ---@field name string The provider name, for messages
 ---@field available fun(): boolean Whether Neovim runs inside this multiplexer and its tool is installed
 ---@field spawn fun(argv: string[], opts: ClaudeCodePaneSpawnOpts): any, string? Run argv in a new pane; returns its handle, or nil and an error
----@field find? fun(): any The handle of a pane this Neovim started before the plugin was reloaded, or nil
+---@field find? fun(): any The handle of a pane this Neovim started, found in the multiplexer, or nil
 ---@field status fun(handle: any): ClaudeCodePaneStatus? nil when the pane is gone
 ---@field hide fun(handle: any): boolean Take the pane off screen and keep Claude running
 ---@field show fun(handle: any, placement: ClaudeCodePanePlacement): boolean Put a hidden pane back beside Neovim
@@ -105,7 +106,16 @@ end
 function M.new(backend)
   ---@type ClaudeCodeTerminalProvider
   local provider = {}
-  local handle = nil
+  -- A reload of the plugin builds a new provider, so the handle also lives in a global that the reload keeps. Without it
+  -- a backend with no `find` would start a second Claude, and the first would stay open after Neovim exits.
+  _G.claudecode_pane_handles = _G.claudecode_pane_handles or {}
+  local saved = _G.claudecode_pane_handles
+  local handle = saved[backend.name]
+
+  local function set_handle(new_handle)
+    handle = new_handle
+    saved[backend.name] = new_handle
+  end
   ---@type ClaudeCodeTerminalConfig
   local term_config = {}
 
@@ -113,16 +123,23 @@ function M.new(backend)
   ---@return ClaudeCodePaneStatus?
   local function current_status()
     if handle == nil and backend.find then
-      handle = backend.find()
+      set_handle(backend.find())
     end
     if handle == nil then
       return nil
     end
     local status = backend.status(handle)
     if status == nil then
-      handle = nil
+      set_handle(nil)
     end
     return status
+  end
+
+  local function warn_unknown()
+    vim.notify(
+      string.format("ClaudeCode: could not ask %s about Claude's pane. Try again.", backend.name),
+      vim.log.levels.WARN
+    )
   end
 
   ---@param config table
@@ -142,13 +159,17 @@ function M.new(backend)
         if handle ~= nil and backend.status(handle) ~= nil then
           backend.close(handle)
         end
-        handle = nil
+        set_handle(nil)
       end,
     })
   end
 
   function provider.setup(config)
     term_config = config or {}
+    if handle ~= nil then
+      -- A pane adopted across a reload still closes with Neovim.
+      close_on_exit()
+    end
   end
 
   ---@param cmd_string string
@@ -159,7 +180,10 @@ function M.new(backend)
     focus = focus ~= false
     config = config or term_config
     local status = current_status()
-    if status ~= nil then
+    if status == "unknown" then
+      warn_unknown()
+      return
+    elseif status ~= nil then
       if status == "hidden" then
         backend.show(handle, placement(config))
       end
@@ -187,6 +211,10 @@ function M.new(backend)
     if env.PATH == nil and vim.env.PATH then
       env.PATH = vim.env.PATH
     end
+    -- The lock file that tells Claude the port and token is under Neovim's CLAUDE_CONFIG_DIR (lockfile.lua).
+    if env.CLAUDE_CONFIG_DIR == nil and vim.env.CLAUDE_CONFIG_DIR then
+      env.CLAUDE_CONFIG_DIR = vim.env.CLAUDE_CONFIG_DIR
+    end
 
     local wrapped, env_file, env_err = with_env_file(argv, env)
     if wrapped == nil then
@@ -206,7 +234,7 @@ function M.new(backend)
       )
       return
     end
-    handle = new_handle
+    set_handle(new_handle)
     close_on_exit()
     logger.debug("terminal", "Opened a " .. backend.name .. " pane for Claude")
   end
@@ -215,7 +243,7 @@ function M.new(backend)
     if current_status() ~= nil then
       backend.close(handle)
     end
-    handle = nil
+    set_handle(nil)
   end
 
   ---Shows a hidden pane with focus, hides a visible one, and opens one when there is none.
@@ -223,6 +251,8 @@ function M.new(backend)
     local status = current_status()
     if status == "visible" then
       backend.hide(handle)
+    elseif status == "unknown" then
+      warn_unknown()
     else
       provider.open(cmd_string, env_table, config, true)
     end
@@ -237,12 +267,8 @@ function M.new(backend)
     provider.simple_toggle(cmd_string, env_table, config)
   end
 
-  ---Shows a hidden pane without focus. Without a command it cannot start one.
-  function provider.ensure_visible()
-    if current_status() == "hidden" then
-      backend.show(handle, placement(term_config))
-    end
-  end
+  -- No `ensure_visible`: without it the dispatcher calls `open` without focus, which shows a hidden pane and starts one
+  -- when none runs, as `ensure_visible` and `toggle_open_no_focus` promise.
 
   ---Claude does not run in a Neovim buffer.
   function provider.get_active_bufnr()

@@ -176,7 +176,7 @@ file lua/claudecode/terminal.lua 95feef3ff970e955
 == lua/claudecode/terminal/external.lua
 file lua/claudecode/terminal/external.lua 067b672c0fbb601d
 == lua/claudecode/terminal/ghostty.lua
-file lua/claudecode/terminal/ghostty.lua 56687504fc4c8118
+file lua/claudecode/terminal/ghostty.lua f44fd17eb8b69126
 == lua/claudecode/terminal/native.lua
 file lua/claudecode/terminal/native.lua f7e0fb030c0c487d
 == lua/claudecode/terminal/none.lua
@@ -184,11 +184,11 @@ file lua/claudecode/terminal/none.lua b00f2118deba82f9
 == lua/claudecode/terminal/owned.lua
 file lua/claudecode/terminal/owned.lua a7a29f9f0cbde8eb
 == lua/claudecode/terminal/pane.lua
-file lua/claudecode/terminal/pane.lua 2f1c9c529f8baa80
+file lua/claudecode/terminal/pane.lua 1220e283bf69cf3a
 == lua/claudecode/terminal/paste_fix.lua
 file lua/claudecode/terminal/paste_fix.lua a6b8220a9665763f
 == lua/claudecode/terminal/rex.lua
-file lua/claudecode/terminal/rex.lua 63165ca13ee55153
+file lua/claudecode/terminal/rex.lua 2e726c049247f082
 == lua/claudecode/terminal/snacks.lua
 file lua/claudecode/terminal/snacks.lua 154059961dfa8a1a
 == lua/claudecode/tools/check_document_dirty.lua

@@ -24,6 +24,14 @@ describe("multiplexer pane providers", function()
     return content
   end
 
+  ---Loads the provider module again, as a plugin reload does.
+  local function reload(name)
+    for _, module in ipairs({ "pane", "rex", "ghostty" }) do
+      package.loaded["claudecode.terminal." .. module] = nil
+    end
+    return require("claudecode.terminal." .. name)
+  end
+
   ---The env file that the `/bin/sh` wrapper in `argv` loads.
   local function env_file_of(argv)
     for i, arg in ipairs(argv) do
@@ -71,6 +79,7 @@ describe("multiplexer pane providers", function()
   before_each(function()
     original_vim = _G.vim
     runs, notifications, autocmds, warnings, stopped, tempfiles = {}, {}, {}, {}, {}, {}
+    _G.claudecode_pane_handles = nil
     responder = function()
       return 0, "", ""
     end
@@ -169,6 +178,7 @@ describe("multiplexer pane providers", function()
 
   after_each(function()
     _G.vim = original_vim
+    _G.claudecode_pane_handles = nil
     package.loaded["claudecode.logger"] = nil
     for _, path in ipairs(tempfiles) do
       os.remove(path)
@@ -327,13 +337,45 @@ describe("multiplexer pane providers", function()
       assert.are.equal(0.3, params.ratio)
     end)
 
-    it("shows a hidden block without focus on ensure_visible", function()
+    it(
+      "leaves ensure_visible to the dispatcher, whose open without focus shows a hidden block or starts one",
+      function()
+        assert.is_nil(rex.ensure_visible)
+        rex.open("claude", {}, config, false)
+        assert.is_true(has_arg(runs_with("split")[1], "--focus=false"))
+        rex.simple_toggle("claude", {}, config)
+        local focus_runs = #runs_with("focus")
+        rex.open("claude", {}, config, false)
+        assert.are.equal("placed", blocks["block:claude"])
+        assert.are.equal(focus_runs, #runs_with("focus"))
+        assert.are.equal(1, #runs_with("split"))
+      end
+    )
+
+    it("keeps the block and starts no other when Rex does not answer", function()
+      rex.open("claude", {}, config, true)
+      local inner = responder
+      responder = function(argv, input)
+        if argv[3] == "block" and argv[4] == "inspect" then
+          return 1, "", "Error: connect: connection refused"
+        end
+        return inner(argv, input)
+      end
       rex.open("claude", {}, config, true)
       rex.simple_toggle("claude", {}, config)
-      local focus_runs = #runs_with("focus")
-      rex.ensure_visible()
+      assert.are.equal(1, #runs_with("split"))
       assert.are.equal("placed", blocks["block:claude"])
-      assert.are.equal(focus_runs, #runs_with("focus"))
+      assert.are.equal(vim.log.levels.WARN, notifications[1].level)
+      responder = inner
+      rex.simple_toggle("claude", {}, config)
+      assert.are.equal("detached", blocks["block:claude"])
+    end)
+
+    it("passes Neovim's CLAUDE_CONFIG_DIR, where the lock file is", function()
+      vim.env.CLAUDE_CONFIG_DIR = "/home/me/.claude-work"
+      rex.open("claude", {}, config, true)
+      local env_file = env_file_of(runs_with("split")[1].argv)
+      assert.is_truthy(read_file(env_file):find("CLAUDE_CONFIG_DIR='/home/me/.claude-work'\n", 1, true))
     end)
 
     it("starts a new block when Claude's block is gone", function()
@@ -396,6 +438,7 @@ describe("multiplexer pane providers", function()
     local terminals -- id -> pid; 0 for a split whose program exited
     local zoom -- whether Neovim's split is zoomed over Claude's
     local spawn_code -- the exit code of the split script
+    local layout -- the columns: Neovim alone (full), and Neovim and Claude side by side
 
     local function script_of(run)
       return run.input or ""
@@ -413,6 +456,7 @@ describe("multiplexer pane providers", function()
 
     before_each(function()
       terminals, zoom, spawn_code = {}, false, 0
+      layout = { full = 287, nvim = 143, claude = 143 }
       responder = function(argv, input)
         if argv[1] == "ps" then
           -- Neovim's server has no tty; its parent, the TUI, has one.
@@ -421,10 +465,13 @@ describe("multiplexer pane providers", function()
           end
           return 0, "ttys005  3999\n"
         elseif argv[1] == "stty" then
-          -- Neovim fills 287 columns alone, and shares them with Claude side by side. Zoomed, Claude keeps its width.
-          local alone = zoom or terminals["CLAUDE-ID"] == nil
-          local cols = (argv[3] == "/dev/ttys005" and alone) and 287 or 143
-          return 0, "68 " .. cols .. "\n"
+          -- Neovim fills `full` columns alone, and side by side Neovim, the divider and Claude share them. Ghostty does not
+          -- resize the split that a zoom hides, so Claude keeps its width while zoomed.
+          if argv[3] == "/dev/ttys005" then
+            local alone = zoom or terminals["CLAUDE-ID"] == nil
+            return 0, "68 " .. (alone and layout.full or layout.nvim) .. "\n"
+          end
+          return 0, "68 " .. layout.claude .. "\n"
         end
         if input:find("new surface configuration", 1, true) then
           if spawn_code ~= 0 then
@@ -512,8 +559,54 @@ describe("multiplexer pane providers", function()
       assert.are.equal(1, #osascript_runs("toggle_split_zoom"))
 
       zoom = true
-      ghostty.ensure_visible()
+      ghostty.open("claude", {}, config, false)
       assert.is_false(zoom)
+      assert.is_nil(ghostty.ensure_visible)
+    end)
+
+    it("follows a window resized while Claude is hidden and while it is shown", function()
+      -- open without focus zooms back only a hidden Claude, so it shows which state the provider read.
+      ghostty.open("claude", {}, config, true)
+      ghostty.simple_toggle("claude", {}, config)
+      assert.is_true(zoom)
+      -- Narrower while zoomed: Neovim shrinks below its old region, the hidden Claude keeps 143 columns.
+      layout = { full = 200, nvim = 99, claude = 143 }
+      ghostty.open("claude", {}, config, false)
+      assert.is_false(zoom)
+      -- Shown again, Ghostty gives Claude its share of the narrower window.
+      layout.claude = 100
+      -- Much wider while side by side: both grow, Neovim past the old full width. Claude stays shown.
+      layout = { full = 701, nvim = 350, claude = 350 }
+      ghostty.open("claude", {}, config, false)
+      assert.is_false(zoom)
+      assert.are.equal(2, #osascript_runs("toggle_split_zoom"))
+    end)
+
+    it("keeps the split and starts no other when Ghostty does not answer", function()
+      ghostty.open("claude", {}, config, true)
+      local inner = responder
+      responder = function(argv, input)
+        if (input or ""):find("pid of terminal id", 1, true) then
+          return 1, "", "execution error: Not authorized to send Apple events to Ghostty."
+        end
+        return inner(argv, input)
+      end
+      ghostty.open("claude", {}, config, true)
+      ghostty.simple_toggle("claude", {}, config)
+      assert.are.equal(1, #osascript_runs("new surface configuration"))
+      assert.are.equal(0, #osascript_runs("toggle_split_zoom"))
+      assert.are.equal(vim.log.levels.WARN, notifications[1].level)
+    end)
+
+    it("keeps its split across a plugin reload, and still closes it when Neovim exits", function()
+      ghostty.open("claude", {}, config, true)
+      ghostty = reload("ghostty")
+      ghostty.setup(config)
+      ghostty.simple_toggle("claude", {}, config)
+      assert.are.equal(1, #osascript_runs("new surface configuration"))
+      assert.is_true(zoom)
+      autocmds[#autocmds].opts.callback()
+      assert.is_nil(terminals["CLAUDE-ID"])
     end)
 
     it("forgets a split whose program exited", function()

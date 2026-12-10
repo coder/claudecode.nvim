@@ -104,13 +104,18 @@ end
 
 function backend.status(block)
   local session = location()
-  local code, stdout = rex({ "block", "inspect", "-s", session, block, "--json" })
+  local code, stdout, stderr = rex({ "block", "inspect", "-s", session, block, "--json" })
   if code ~= 0 then
-    return nil
+    -- Rex says "not found" for a closed block or session. Any other failure (no server, a timeout) says nothing about
+    -- the block.
+    if stderr:find("not found", 1, true) then
+      return nil
+    end
+    return "unknown"
   end
   local ok, result = pcall(vim.json.decode, stdout)
   if not ok or type(result) ~= "table" or type(result.block) ~= "table" then
-    return nil
+    return "unknown"
   end
   return result.block.placement == "detached" and "hidden" or "visible"
 end

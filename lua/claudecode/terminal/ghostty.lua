@@ -11,7 +11,9 @@ local pane = require("claudecode.terminal.pane")
 ---@field anchor string Neovim's terminal
 ---@field anchor_tty string Neovim's tty
 ---@field keep_open boolean Ghostty keeps the split after Claude exits
----@field region number? The columns that Neovim's and Claude's splits share side by side, as last seen
+---@field region number? The columns Neovim filled before the split
+---@field nvim_cols number? Neovim's columns at the last side-by-side reading
+---@field claude_cols number? Claude's columns at the last side-by-side reading
 
 ---@type ClaudeCodePaneBackend
 local backend = { name = "ghostty" }
@@ -63,9 +65,10 @@ local function columns(tty)
 end
 
 ---Whether Neovim's split is zoomed over Claude's. Ghostty's AppleScript does not report zoom, and a user can zoom with
----Ghostty's own key, so this reads it from the widths. Side by side, Neovim, the divider and Claude share the region
----that Neovim filled before the split, so Neovim alone is narrower than it. Zoomed, Neovim fills the whole tab, at least
----that region. Each side-by-side reading measures the region again, which follows a resized window or divider.
+---Ghostty's own key, so this reads it from the widths. Ghostty does not resize a split that a zoom hides, so while
+---zoomed Claude keeps the width of the last side-by-side reading and Neovim has another one. Side by side, a resized
+---window or a moved divider changes Claude's width too. Before the first side-by-side reading, Neovim counts as zoomed
+---when it fills at least the columns it filled before the split, which Claude's split now shares.
 ---@param handle ClaudeCodeGhosttyPane
 ---@return boolean
 local function zoomed(handle)
@@ -73,9 +76,14 @@ local function zoomed(handle)
   if nvim_cols == nil or claude_cols == nil then
     return false
   end
-  local is_zoomed = handle.region ~= nil and nvim_cols >= handle.region
+  local is_zoomed
+  if handle.claude_cols ~= nil then
+    is_zoomed = claude_cols == handle.claude_cols and nvim_cols ~= handle.nvim_cols
+  else
+    is_zoomed = handle.region ~= nil and nvim_cols >= handle.region
+  end
   if not is_zoomed then
-    handle.region = nvim_cols + claude_cols + 1
+    handle.nvim_cols, handle.claude_cols = nvim_cols, claude_cols
   end
   return is_zoomed
 end
@@ -157,7 +165,11 @@ function backend.status(handle)
     "if exists terminal id (item 1 of argv) then\nreturn pid of terminal id (item 1 of argv)\nend if\nreturn -1",
     { handle.id }
   )
-  local pid = ok and tonumber(stdout) or -1
+  local pid = tonumber(stdout)
+  if not ok or pid == nil then
+    -- Ghostty did not answer (Automation refused, a timeout): the split may still run.
+    return "unknown"
+  end
   if pid < 0 or (pid == 0 and not handle.keep_open) then
     return nil
   end

@@ -841,7 +841,8 @@ Neovim closes the pane, as it ends the native terminal's Claude.
 
 - **`rex`** needs Neovim to run in a Rex terminal (`REX_SESSION` and `REX_BLOCK` set) and `rex` on `PATH`. It splits
   Neovim's block with `rex split`. Hiding detaches the block, so Claude keeps running off screen, and showing places it
-  beside Neovim again. The block is labelled `claudecode:<nvim pid>`, so a reloaded plugin finds it again.
+  beside Neovim again. The block is labelled `claudecode:<nvim pid>`, so a reloaded plugin finds it again (both providers
+  also keep the pane across a reload).
 - **`ghostty`** needs Neovim to run in Ghostty on macOS (`TERM_PROGRAM=ghostty`) and drives Ghostty through its
   AppleScript dictionary (`macos-applescript`, on by default). It finds Neovim's split by its tty. Ghostty cannot take a
   split off screen, so hiding zooms Neovim's split over Claude's (also when you zoom with Ghostty's own key, the plugin
@@ -849,8 +850,8 @@ Neovim closes the pane, as it ends the native terminal's Claude.
   in an argument, so such a `terminal_cmd` is refused with an error. Ghostty on Linux has no scripting interface yet.
 
 The pane starts from the terminal's own environment, not Neovim's. The plugin runs the `claude` that Neovim finds on
-its `PATH`, and passes Neovim's `PATH` along with the IDE variables (`CLAUDE_CODE_SSE_PORT` and the rest) and your `env`
-option. It hands these over in a file only you can read, which a shell loads and deletes before it starts Claude, so
+its `PATH`, and passes Neovim's `PATH` and `CLAUDE_CONFIG_DIR` along with the IDE variables (`CLAUDE_CODE_SSE_PORT` and the rest) and
+your `env` option. Set any other variable Claude needs from Neovim's environment through `env`. It hands these over in a file only you can read, which a shell loads and deletes before it starts Claude, so
 no value shows up in another user's `ps`. When Neovim does not run in that terminal, the provider falls back to `native` with one warning. Because Claude
 draws in a real terminal pane, the quirks of Neovim's built-in terminal (rewrapping on resize, cursor position after a
 toggle, terminal-mode keys) do not apply.
