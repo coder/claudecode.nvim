@@ -301,16 +301,21 @@ describe("diff mode in a window that left a split diff", function()
         run_in(state.target_window, "split " .. vim.fn.fnameescape(file))
         local copy = vim.api.nvim_get_current_win()
         run_in(state.target_window, "edit " .. vim.fn.fnameescape(dir .. "/third.txt"))
-        local outcome, while_open
+        local outcome, while_open, cmdwin
         vim.api.nvim_create_autocmd("CmdwinEnter", {
           once = true,
           callback = function()
+            cmdwin = vim.api.nvim_get_current_win()
             outcome = { pcall(close_tab) }
             while_open = { registered = diff._get_active_diffs()[tab] ~= nil, copy_diff = option(copy, "diff") }
           end,
         })
 
         vim.api.nvim_feedkeys("q:", "x", false)
+        -- Neovim 0.13 leaves the command-line window open when the keys run out: the user leaves it.
+        if vim.fn.getcmdwintype() ~= "" then
+          vim.api.nvim_win_close(cmdwin, true)
+        end
 
         assert.is_true(outcome[1], "close_tab did not raise")
         assert.equal("TAB_CLOSED", outcome[2].result.content[1].text)
