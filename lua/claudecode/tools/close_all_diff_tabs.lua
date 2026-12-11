@@ -10,7 +10,8 @@ local schema = {
 }
 
 ---Handles the closeAllDiffTabs tool invocation.
----Closes all diff tabs/windows in the editor.
+---Closes the diffs that this plugin opened through openDiff, except a diff the user accepted for another Claude client.
+---Diffs that other tools or the user opened stay open. The schema keeps the VS Code extension's description.
 ---@param client table|nil The calling WebSocket client (handle_invoke passes it)
 ---@return table response MCP-compliant response with content array indicating number of closed tabs.
 local function handler(params, client)

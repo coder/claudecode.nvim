@@ -484,6 +484,8 @@ The answer is `TAB_CLOSED` in all three cases: the diff closed, the diff stays f
 
 **Description**: Close all diff tabs in the editor
 
+claudecode.nvim sends the same description, but closes only the diffs it opened through openDiff: diffview.nvim, fugitive and `:diffsplit` windows stay open, and so does a diff the user accepted for another Claude client. The answer counts only the diffs it closed.
+
 **Input**: None
 
 **Output**: Returns `{content: [{type: "text", text: "CLOSED_${count}_DIFF_TABS"}]}`

@@ -1,6 +1,8 @@
 # CLAUDE.md
 
-This file provides context for Claude Code when working with this codebase.
+This file provides context for Claude Code when working with this codebase. The repository conventions for code shape, testing and commits are in AGENTS.md:
+
+@AGENTS.md
 
 ## Project Overview
 
@@ -22,18 +24,16 @@ claudecode.nvim - A Neovim plugin that implements the same WebSocket-based MCP p
 
 ### Build Commands
 
-- `mise run all` - **RECOMMENDED**: Run formatting, linting, and testing (complete validation)
+- `mise run all` - Run formatting, linting, and testing (complete validation)
 - `mise run test` - Run all tests using busted with coverage
 - `mise run check` - Check Lua syntax and run luacheck
 - `mise run format` - Format code with treefmt
 - `mise run clean` - Remove generated test files
 - `mise tasks` - List available tasks
 
-**Best Practice**: Always use `mise run all` at the end of editing sessions for complete validation.
-
 ### Development with mise
 
-The dev toolchain is provisioned by [mise](https://mise.jdx.dev) (see `mise.toml`), which replaced the former Nix flake devShell.
+The dev toolchain is provisioned by [mise](https://mise.jdx.dev) (see `mise.toml`).
 
 - `mise install` - Install all tools (Neovim, LuaJIT, formatters, etc.)
 - `mise run setup` - Build the Lua test rocks (busted/luacheck/luacov) into `./.luarocks`
@@ -56,6 +56,8 @@ The `fixtures/` directory contains test Neovim configurations for verifying plug
 - `nvim-tree` - Tests with nvim-tree.lua file explorer
 - `oil` - Tests with oil.nvim file explorer
 - `mini-files` - Tests with mini.files file explorer
+- `snacks-explorer` - Tests with the snacks.nvim explorer
+- `snacks-picker` - Tests with the snacks.nvim picker
 
 **Usage**: `source fixtures/nvim-aliases.sh && vv oil` starts Neovim with oil.nvim configuration
 
@@ -87,9 +89,9 @@ The WebSocket server implements secure authentication using:
 - **Lock File Discovery**: Tokens stored in `~/.claude/ide/[port].lock` for Claude CLI
 - **MCP Compliance**: Follows official Claude Code IDE authentication protocol
 
-### MCP Tools Architecture (✅ FULLY COMPLIANT)
+### MCP Tools Architecture
 
-**Complete VS Code Extension Compatibility**: All tools now implement identical behavior and output formats as the official VS Code extension.
+The tools follow the official VS Code extension's names, parameters and output formats (see `PROTOCOL.md`). `executeCode` (Jupyter) is not implemented.
 
 **MCP-Exposed Tools** (with JSON schemas):
 
@@ -137,7 +139,7 @@ opts = {
 - `lua/claudecode/init.lua` - Main entry point and setup
 - `lua/claudecode/config.lua` - Configuration management
 - `plugin/claudecode.lua` - Plugin loader with version checks
-- `tests/` - Comprehensive test suite with unit, component, and integration tests
+- `tests/` - Test suite: unit, integration and top-level `*_test.lua` tests
 
 ### Autocmd Events
 
@@ -157,9 +159,9 @@ The plugin emits `User` autocmds (not config fields) that integrations can hook:
 
 ### VS Code Extension Compatibility
 
-claudecode.nvim implements **100% feature parity** with Anthropic's official VS Code extension:
+claudecode.nvim implements the official VS Code extension's tools except `executeCode`:
 
-- **Identical Tool Set**: All 10 VS Code tools implemented
+- **Tool Set**: `openFile`, `openDiff`, the selection, editor and document tools, `closeAllDiffTabs`, `getDiagnostics`, and the internal `close_tab` (`PROTOCOL.md` lists the extension's full set)
 - **Compatible Formats**: Output structures match VS Code extension exactly
 - **Behavioral Consistency**: Same parameter handling and response patterns
 - **Error Compatibility**: Matching error codes and messages
@@ -174,11 +176,11 @@ Run `mise run test` to verify MCP compliance:
 
 ## Testing Architecture
 
-Tests are organized in three layers:
+Tests are organized in three groups:
 
 - **Unit tests** (`tests/unit/`) - Test individual functions in isolation
-- **Component tests** (`tests/component/`) - Test subsystems with controlled environment
 - **Integration tests** (`tests/integration/`) - End-to-end functionality with mock Claude client
+- **Top-level tests** (`tests/*_test.lua`) - Older suites for the config, lock file, selection tracking and server
 
 Test files follow the pattern `*_spec.lua` or `*_test.lua` and use the busted framework.
 
@@ -203,18 +205,9 @@ mise run test  # Recommended for complete validation
 
 **Coverage Metrics**:
 
-- **320+ tests** covering all MCP tools and core functionality
 - **Unit Tests**: Individual tool behavior and error cases
 - **Integration Tests**: End-to-end MCP protocol flow
 - **Format Tests**: MCP compliance and VS Code compatibility
-
-### Test Organization Principles
-
-- **Isolation**: Each test should be independent and not rely on external state
-- **Mocking**: Use comprehensive mocking for vim APIs and external dependencies
-- **Coverage**: Aim for both positive and negative test cases, edge cases included
-- **Performance**: Tests should run quickly to encourage frequent execution
-- **Clarity**: Test names should clearly describe what behavior is being verified
 
 ## Authentication Testing
 
@@ -289,7 +282,7 @@ require("claudecode").setup({
 
 The `diff_opts` configuration allows you to customize diff behavior:
 
-- `layout` ("vertical"|"horizontal", default: `"vertical"`) - Whether the diff panes open in a vertical or horizontal split.
+- `layout` ("vertical"|"horizontal"|"unified", default: `"vertical"`) - Whether the diff panes open in a vertical or horizontal split, or as one unified view.
 - `keep_terminal_focus` (boolean, default: `false`) - When enabled, keeps focus in the Claude Code terminal when a diff opens instead of moving focus to the diff buffer. This allows you to continue using terminal keybindings like `<CR>` for accepting/rejecting diffs without accidentally triggering other mappings.
 - `open_in_new_tab` (boolean, default: `false`) - Open diffs in a new tab instead of the current tab.
 - `hide_terminal_in_new_tab` (boolean, default: `false`) - When opening diffs in a new tab, do not show the Claude terminal split in that new tab. The terminal remains in the original tab, giving maximum screen estate for reviewing the diff.
@@ -306,7 +299,7 @@ The plugin also emits `User` autocmds `ClaudeCodeDiffOpened` (data: `tab_name`, 
 ```lua
 require("claudecode").setup({
   diff_opts = {
-    layout = "vertical", -- "vertical" or "horizontal"
+    layout = "vertical", -- "vertical", "horizontal" or "unified"
     keep_terminal_focus = true, -- If true, moves focus back to terminal after diff opens
     open_in_new_tab = true, -- Open diff in a separate tab
     hide_terminal_in_new_tab = true, -- In the new tab, do not show Claude terminal
@@ -351,8 +344,7 @@ Log levels for authentication events:
 ### Performance Optimizations
 
 - Selection tracking is debounced (100 ms) to reduce overhead. Leaving visual mode, editing or consuming the held text, and moving the cursor away from a held selection report at once. So does a change to the held text while you are in the Claude terminal (a reload, a plugin's edit): a listener from `nvim_buf_attach` on its buffer sees it, because `TextChanged` fires only for the current buffer
-- WebSocket frame processing optimized for JSON-RPC payload sizes
-- Connection pooling and cleanup to prevent resource leaks
+- A keep-alive ping timer closes a client that stops answering pings, and a stall check closes one that stops reading its socket (`lua/claudecode/server/README.md`)
 
 ### Integration Support
 
@@ -372,22 +364,14 @@ release-please runs releases (`.github/workflows/release-please.yaml`). Each pus
 
 ### Pre-commit Requirements
 
-**ALWAYS run `mise run all` before committing any changes.** This runs code quality checks and formatting that must pass for CI to succeed. Never skip this step - many PRs fail CI because contributors don't run the build commands before committing.
-
-### Recommended Development Flow
-
-1. **Start Development**: Use existing tests and documentation to understand the system
-2. **Make Changes**: Follow existing patterns and conventions in the codebase
-3. **Validate Work**: Run `mise run all` to ensure formatting, linting, and tests pass
-4. **Document Changes**: Update relevant documentation (this file, PROTOCOL.md, etc.)
-5. **Commit**: Only commit after successful `mise run all` execution
+Run `mise run all` before committing: CI runs the same formatting, lint and test checks, and fails the PR when one of them fails.
 
 ### Integration Development Guidelines
 
 **Adding New Integrations** (file explorers, terminals, etc.):
 
 1. **Implement Integration**: Add support in relevant modules (e.g., `lua/claudecode/tools/`)
-2. **Create Fixture Configuration**: **REQUIRED** - Add a complete Neovim config in `fixtures/[integration-name]/`
+2. **Create Fixture Configuration**: Add a complete Neovim config in `fixtures/[integration-name]/`, so the integration can be tested by hand
 3. **Test Integration**: Use fixture to verify functionality with `vv [integration-name]`
 4. **Update Documentation**: Add integration to fixtures list and relevant tool documentation
 5. **Run Full Test Suite**: Ensure `mise run all` passes with new integration
@@ -434,17 +418,17 @@ error({
 
 ### Code Quality Standards
 
-- **Test Coverage**: Maintain comprehensive test coverage (currently **320+ tests**, 100% success rate)
+- **Test Coverage**: Add tests for new behavior; the whole suite passes
 - **Zero Warnings**: All code must pass luacheck with 0 warnings/errors
 - **MCP Compliance**: All tools must return proper MCP format with JSON-stringified content
 - **VS Code Compatibility**: New tools must match VS Code extension behavior exactly
 - **Consistent Formatting**: Use `mise run format` (treefmt) for consistent code style
-- **Documentation**: Update CLAUDE.md for architectural changes, PROTOCOL.md for protocol changes
+- **Documentation**: Update `README.md`, `ARCHITECTURE.md` or `DEVELOPMENT.md` when behavior changes, and `PROTOCOL.md` for protocol changes
 
 ### Development Quality Gates
 
 1. **`mise run check`** - Syntax and linting (0 warnings required)
-2. **`mise run test`** - All tests passing (320/320 success rate required)
+2. **`mise run test`** - All tests passing
 3. **`mise run format`** - Consistent code formatting
 4. **MCP Validation** - Tools return proper format structure
 5. **Integration Test** - End-to-end protocol flow verification
