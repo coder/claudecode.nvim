@@ -12,6 +12,7 @@ describe("multiplexer pane providers", function()
   local stopped -- jobs that were stopped
   local tempfiles -- every file vim.fn.tempname named
   local scheduled -- nil: vim.schedule runs the callback at once; a list: it queues it for `next_tick`
+  local in_editor -- provider name -> whether a Claude that it started in a Neovim terminal still runs
 
   local ENV_LOADER = 'set -a; . "$0"; set +a; rm -f -- "$0"; exec "$@"'
 
@@ -181,6 +182,16 @@ describe("multiplexer pane providers", function()
       },
     }
 
+    in_editor = {}
+    package.loaded["claudecode.terminal.owned"] = {
+      NATIVE_MARK = "claudecode_native_terminal",
+      SNACKS_MARK = "claudecode_snacks_terminal",
+      stop_other = function(_, provider_name)
+        local running = in_editor[provider_name]
+        in_editor[provider_name] = nil
+        return running == true
+      end,
+    }
     package.loaded["claudecode.logger"] = {
       debug = function() end,
       info = function() end,
@@ -198,6 +209,7 @@ describe("multiplexer pane providers", function()
     _G.vim = original_vim
     _G.claudecode_pane_handles = nil
     package.loaded["claudecode.logger"] = nil
+    package.loaded["claudecode.terminal.owned"] = nil
     for _, path in ipairs(tempfiles) do
       os.remove(path)
     end
@@ -499,6 +511,28 @@ describe("multiplexer pane providers", function()
       autocmds[#autocmds].opts.callback()
       assert.are.equal(before, #runs_with("inspect"))
       assert.are.equal(1, #runs_with("close"))
+    end)
+
+    it("stops a Claude that the native or snacks provider started before the provider changed", function()
+      in_editor.native = true
+      rex.open("claude", {}, config, true)
+      assert.is_nil(in_editor.native)
+      assert.are.equal(1, #runs_with("split"))
+      assert.is_truthy(notifications[1].msg:find("the native provider started, because the rex provider", 1, true))
+
+      -- With no block, close stops one too.
+      rex.close()
+      in_editor.snacks = true
+      rex.close()
+      assert.is_nil(in_editor.snacks)
+      assert.is_truthy(notifications[2].msg:find("the snacks provider started", 1, true))
+    end)
+
+    it("leaves Neovim's terminals alone when it shows a block that runs", function()
+      rex.open("claude", {}, config, true)
+      in_editor.native = true
+      rex.open("claude", {}, config, true)
+      assert.is_true(in_editor.native)
     end)
 
     it("reports a failed split", function()

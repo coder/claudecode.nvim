@@ -5,6 +5,7 @@
 local M = {}
 
 local logger = require("claudecode.logger")
+local owned = require("claudecode.terminal.owned")
 local utils = require("claudecode.utils")
 
 ---"unknown" when the multiplexer could not be asked: the pane may still run, so the provider keeps it and starts no other.
@@ -138,6 +139,23 @@ function M.new(backend)
       string.format("ClaudeCode: could not ask %s about Claude's pane. Try again.", backend.name),
       vim.log.levels.WARN
     )
+  end
+
+  ---Stops a Claude that the native or snacks provider started in a Neovim terminal before a reload changed the provider.
+  ---Nothing controls that Claude any more, and it would stay connected beside the one in the pane.
+  local function stop_in_editor_claude()
+    for _, other in ipairs({ { owned.NATIVE_MARK, "native" }, { owned.SNACKS_MARK, "snacks" } }) do
+      if owned.stop_other(other[1], other[2]) then
+        vim.notify(
+          string.format(
+            "Stopped the Claude that the %s provider started, because the %s provider is in use.",
+            other[2],
+            backend.name
+          ),
+          vim.log.levels.WARN
+        )
+      end
+    end
   end
 
   ---Closes our pane, and keeps its handle when the multiplexer did not close it, so that a later close can.
@@ -291,6 +309,7 @@ function M.new(backend)
     spawn_opts.cwd = config.cwd or vim.fn.getcwd()
     spawn_opts.focus = focus
     spawn_opts.keep_open = config.auto_close == false
+    stop_in_editor_claude()
     local spawned, new_handle, err = pcall(backend.spawn, wrapped, spawn_opts)
     if not spawned then
       new_handle, err = nil, new_handle
@@ -321,6 +340,8 @@ function M.new(backend)
     exclusive(function()
       if current_status() ~= nil then
         close_pane()
+      else
+        stop_in_editor_claude()
       end
     end)
   end
