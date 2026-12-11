@@ -69,7 +69,7 @@ Module map (direct files):
 ### Configuration (`config.lua`)
 
 - `M.defaults`, `M.apply(user_config) -> config`, and `M.validate(config) -> true` [config.lua:M.apply]
-- Defaults: `port_range = { min = 10000, max = 65535 }`, `auto_start = true`, `log_level = "info"`, `track_selection = true`, `focus_after_send = false`, `visual_demotion_delay_ms = 50`, `connection_wait_delay = 600`, `connection_timeout = 10000`, `queue_timeout = 5000`, `terminal.provider = "auto"`, and six `models` entries [config.lua:M.defaults]
+- Defaults: `port_range = { min = 10000, max = 65535 }`, `auto_start = true`, `log_level = "info"`, `track_selection = true`, `focus_after_send = false`, `visual_demotion_delay_ms = 50`, `connection_wait_delay = 600`, `connection_timeout = 10000`, `queue_timeout = 5000`, `terminal.provider = "auto"`, and eight `models` entries [config.lua:M.defaults]
 - `diff_opts` defaults: `layout = "vertical"`, `open_in_new_tab = false`, `keep_terminal_focus = false`, `hide_terminal_in_new_tab = false`, `on_new_file_reject = "keep_empty"`, and `auto_resize_terminal = true` [config.lua:M.defaults]
 
 ### Other modules
