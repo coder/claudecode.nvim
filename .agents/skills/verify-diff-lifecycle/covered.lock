@@ -184,13 +184,13 @@ file lua/claudecode/terminal/none.lua b00f2118deba82f9
 == lua/claudecode/terminal/owned.lua
 file lua/claudecode/terminal/owned.lua a7a29f9f0cbde8eb
 == lua/claudecode/terminal/pane.lua
-file lua/claudecode/terminal/pane.lua d6b2cb250a6554d6
+file lua/claudecode/terminal/pane.lua 5182ee7d11673545
 == lua/claudecode/terminal/paste_fix.lua
 file lua/claudecode/terminal/paste_fix.lua a6b8220a9665763f
 == lua/claudecode/terminal/rex.lua
 file lua/claudecode/terminal/rex.lua ec7bd3af15a65ca9
 == lua/claudecode/terminal/snacks.lua
-file lua/claudecode/terminal/snacks.lua 9dce41e4fee70f93
+file lua/claudecode/terminal/snacks.lua c77c33d5c534e794
 == lua/claudecode/tools/check_document_dirty.lua
 file lua/claudecode/tools/check_document_dirty.lua 8aae0e85c2f4d383
 == lua/claudecode/tools/close_all_diff_tabs.lua

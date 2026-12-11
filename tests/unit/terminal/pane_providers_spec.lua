@@ -554,8 +554,10 @@ describe("multiplexer pane providers", function()
         end
         return inner(argv, input)
       end
-      assert.is_false(require("claudecode.terminal.pane").stop_saved("snacks"))
+      -- It waited on Rex, so it says so, though the block runs on.
+      assert.is_true(require("claudecode.terminal.pane").stop_saved("snacks"))
       assert.is_not_nil(_G.claudecode_pane_handles.rex)
+      assert.is_nil(notifications[#notifications].msg:find("Stopped the Claude", 1, true))
     end)
 
     it("leaves Neovim's terminals alone when it shows a block that runs", function()

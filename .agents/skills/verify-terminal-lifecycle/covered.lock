@@ -131,7 +131,7 @@ site lua/claudecode/terminal/owned.lua: local function stop_buffer(buf, mark) @ 
 site lua/claudecode/terminal/owned.lua: vim.wait(1000, function() @ function M.wait_for_exec(jobid)
 site lua/claudecode/terminal/owned.lua: vim.wait(1000, function() @ local function stop_buffer(buf, mark)
 == lua/claudecode/terminal/snacks.lua
-file lua/claudecode/terminal/snacks.lua 9dce41e4fee70f93
+file lua/claudecode/terminal/snacks.lua c77c33d5c534e794
 block snacks_available       4023f2a3d4a90e0e
 block snacks_events          6db7bed40172cc23
 block cc_is_visible          8790d471872e649b
@@ -147,7 +147,7 @@ block snacks_wrap            1615c2049596074d
 block snacks_upgrade_wrapper a0f108ee3a1c5ada
 block snacks_adopted_config  34dc397ccedfb0a9
 block snacks_adopt           f1b5635b51fc6ec8
-block snacks_stop_native     bab1ff1a9dd81258
+block snacks_stop_native     fd0fe6f01367f3f3
 block snacks_open            07270833be7691d1
 block snacks_close           aa433d2d616b97da
 block snacks_simple_toggle   01830b5ae73c3329

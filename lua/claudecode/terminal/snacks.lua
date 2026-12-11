@@ -683,11 +683,12 @@ end
 
 ---Stops a Claude that the native provider, or a pane provider (`rex`, `ghostty`), started before a reload. The provider
 ---choice changed since, so nothing controls that Claude, and it would run beside the one that this provider starts.
----@return boolean stopped
+---@return boolean waited Whether it stopped a native Claude or waited on a saved pane, closed or not. Both waits run
+---scheduled callbacks, and an open() among them can have started a snacks Claude.
 local function stop_native_terminal()
-  local stopped_pane = pane.stop_saved("snacks")
+  local waited_on_pane = pane.stop_saved("snacks")
   if not owned.stop_other(owned.NATIVE_MARK, "native") then
-    return stopped_pane
+    return waited_on_pane
   end
   vim.notify(
     "Stopped the Claude that the native provider started, because the snacks provider is in use.",

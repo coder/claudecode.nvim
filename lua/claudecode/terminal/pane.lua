@@ -79,17 +79,18 @@ local closers = {}
 ---handle stays in `_G.claudecode_pane_handles`, which a reload keeps. Nothing else controls that Claude, and it would
 ---stay connected beside the one that `in_use` starts. Each close waits on the multiplexer, which runs scheduled callbacks.
 ---@param in_use string The provider now in use
----@return boolean stopped Whether a pane was closed
+---@return boolean waited Whether a saved pane was there, so the call waited on the multiplexer and ran callbacks, closed
+---or not. A failed close warns, and keeps the handle for the next try.
 function M.stop_saved(in_use)
   local handles = _G.claudecode_pane_handles or {}
-  local stopped = false
+  local waited = false
   for _, name in ipairs(PANE_PROVIDERS) do
     if name ~= in_use and handles[name] ~= nil then
+      waited = true
       -- Loading the provider registers its closer.
       require("claudecode.terminal." .. name)
       closers[name]()
       if handles[name] == nil then
-        stopped = true
         vim.notify(
           string.format(
             "Stopped the Claude that the %s provider started, because the %s provider is in use.",
@@ -101,7 +102,7 @@ function M.stop_saved(in_use)
       end
     end
   end
-  return stopped
+  return waited
 end
 
 -- Sources the env file named by $0, deletes it, and runs the command. No apostrophe: Ghostty cannot start one.
