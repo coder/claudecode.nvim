@@ -173,7 +173,8 @@ end
 
 function backend.close(block)
   local session = location()
-  rex({ "block", "close", "-s", session, block })
+  local code, _, stderr = rex({ "block", "close", "-s", session, block })
+  return code == 0 or stderr:find("not found", 1, true) ~= nil
 end
 
 function backend.send(block, text, submit)

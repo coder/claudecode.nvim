@@ -23,7 +23,8 @@ local APP = 'application id "com.mitchellh.ghostty"'
 -- The first AppleScript call can wait for the macOS "control Ghostty" consent dialog until the user answers it.
 local SPAWN_TIMEOUT_MS = 60000
 
----Runs an AppleScript `on run argv` handler. Every value goes in as an argument, so nothing is quoted into the script.
+---Runs an AppleScript `on run argv` handler. Every value goes in as an argument: only the fixed body is quoted into the
+---script.
 ---@param body string The handler's body, inside `tell` Ghostty
 ---@param args string[]
 ---@param timeout_ms number?
@@ -31,7 +32,14 @@ local SPAWN_TIMEOUT_MS = 60000
 ---@return string stdout
 ---@return string stderr
 local function osascript(body, args, timeout_ms)
-  local script = "on run argv\ntell " .. APP .. "\n" .. body .. "\nend tell\nend run\n"
+  -- Compiling a script that tells Ghostty launches Ghostty when it is not running, as when Neovim exits because the
+  -- user quit Ghostty. So the outer script checks first, and `run script` compiles the `tell` only after the check.
+  local inner = "on run argv\ntell " .. APP .. "\n" .. body .. "\nend tell\nend run"
+  local script = "on run argv\nif not ("
+    .. APP
+    .. ' is running) then error "Ghostty is not running"\nreturn run script "'
+    .. inner:gsub('[\\"]', "\\%0")
+    .. '" with parameters argv\nend run\n'
   local argv = { "osascript", "-" }
   vim.list_extend(argv, args)
   local code, stdout, stderr = pane.run(argv, script, timeout_ms)
@@ -203,7 +211,7 @@ function backend.close(handle)
   if zoomed(handle) then
     toggle_zoom(handle)
   end
-  osascript("close terminal id (item 1 of argv)", { handle.id })
+  return (osascript("if exists terminal id (item 1 of argv) then close terminal id (item 1 of argv)", { handle.id }))
 end
 
 ---@param handle ClaudeCodeGhosttyPane

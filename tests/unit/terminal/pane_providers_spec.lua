@@ -11,6 +11,7 @@ describe("multiplexer pane providers", function()
   local warnings
   local stopped -- jobs that were stopped
   local tempfiles -- every file vim.fn.tempname named
+  local scheduled -- nil: vim.schedule runs the callback at once; a list: it queues it for `next_tick`
 
   local ENV_LOADER = 'set -a; . "$0"; set +a; rm -f -- "$0"; exec "$@"'
 
@@ -68,6 +69,15 @@ describe("multiplexer pane providers", function()
     return false
   end
 
+  ---Runs what vim.schedule queued, as the next turn of the event loop does.
+  local function next_tick()
+    local queued = scheduled
+    scheduled = {}
+    for _, callback in ipairs(queued) do
+      callback()
+    end
+  end
+
   local function split_lines(text)
     local lines = {}
     for line in (text .. "\n"):gmatch("(.-)\n") do
@@ -79,6 +89,7 @@ describe("multiplexer pane providers", function()
   before_each(function()
     original_vim = _G.vim
     runs, notifications, autocmds, warnings, stopped, tempfiles = {}, {}, {}, {}, {}, {}
+    scheduled = nil
     _G.claudecode_pane_handles = nil
     responder = function()
       return 0, "", ""
@@ -90,6 +101,13 @@ describe("multiplexer pane providers", function()
       log = { levels = { DEBUG = 0, INFO = 1, WARN = 2, ERROR = 3 } },
       notify = function(msg, level)
         notifications[#notifications + 1] = { msg = msg, level = level }
+      end,
+      schedule = function(callback)
+        if scheduled then
+          scheduled[#scheduled + 1] = callback
+        else
+          callback()
+        end
       end,
       json = { encode = _G.json_encode, decode = _G.json_decode },
       list_extend = function(dst, src)
@@ -440,6 +458,32 @@ describe("multiplexer pane providers", function()
       assert.is_nil(blocks["block:claude"])
     end)
 
+    it("keeps the block when Rex does not close it, and closes it on the next close", function()
+      rex.open("claude", {}, config, true)
+      local inner = responder
+      responder = function(argv, input)
+        if argv[3] == "block" and argv[4] == "close" then
+          return 1, "", "Error: request timed out"
+        end
+        return inner(argv, input)
+      end
+      rex.close()
+      assert.are.equal("placed", blocks["block:claude"])
+      assert.are.equal(vim.log.levels.WARN, notifications[1].level)
+      responder = inner
+      rex.close()
+      assert.is_nil(blocks["block:claude"])
+    end)
+
+    it("closes a block that is gone without a status query when Neovim exits", function()
+      rex.open("claude", {}, config, true)
+      blocks = {}
+      local before = #runs_with("inspect")
+      autocmds[#autocmds].opts.callback()
+      assert.are.equal(before, #runs_with("inspect"))
+      assert.are.equal(1, #runs_with("close"))
+    end)
+
     it("reports a failed split", function()
       responder = function(argv)
         if argv[3] == "split" then
@@ -462,8 +506,10 @@ describe("multiplexer pane providers", function()
     local spawn_code -- the exit code of the split script
     local layout -- the columns: Neovim alone (full), and Neovim and Claude side by side
 
+    ---The script that runs inside `tell` Ghostty, which the outer script holds as a string for `run script`.
     local function script_of(run)
-      return run.input or ""
+      local inner = (run.input or ""):match('run script "(.*)" with parameters argv')
+      return inner and (inner:gsub("\\(.)", "%1")) or ""
     end
 
     local function osascript_runs(pattern)
@@ -714,6 +760,92 @@ describe("multiplexer pane providers", function()
       assert.are.same({ "CLAUDE-ID", "a\nb" }, { inputs[1].argv[3], inputs[1].argv[4] })
       assert.is_truthy(script_of(inputs[1]):find('send key "enter"', 1, true))
       assert.is_nil(script_of(inputs[2]):find('send key "enter"', 1, true))
+    end)
+
+    it("does not launch Ghostty: it compiles the script that tells Ghostty only once Ghostty runs", function()
+      ghostty.open("claude", {}, config, true)
+      for _, run in ipairs(runs_with("osascript")) do
+        local raw = run.input
+        local check = raw:find('if not (application id "com.mitchellh.ghostty" is running) then error', 1, true)
+        assert.is_truthy(check)
+        assert.is_true(check < raw:find('run script "', 1, true))
+        -- Outside the string, no `tell` names Ghostty.
+        assert.is_nil(raw:find('tell application id "com.mitchellh.ghostty"', 1, true))
+        assert.is_truthy(script_of(run):find('\ntell application id "com.mitchellh.ghostty"\n', 1, true))
+      end
+    end)
+
+    it("keeps the split when Ghostty does not close it, and closes it on the next close", function()
+      ghostty.open("claude", {}, config, true)
+      local inner = responder
+      responder = function(argv, input)
+        if (input or ""):find("close terminal", 1, true) then
+          return 1, "", "execution error: Ghostty got an error: AppleEvent timed out."
+        end
+        return inner(argv, input)
+      end
+      ghostty.close()
+      assert.are.equal(77, terminals["CLAUDE-ID"])
+      assert.are.equal(vim.log.levels.WARN, notifications[1].level)
+      responder = inner
+      ghostty.close()
+      assert.is_nil(terminals["CLAUDE-ID"])
+      assert.are.equal(1, #osascript_runs("new surface configuration"))
+    end)
+
+    it("closes the split that a close asked for while the split was starting", function()
+      local inner = responder
+      local closed_early = false
+      responder = function(argv, input)
+        if not closed_early and (input or ""):find("new surface configuration", 1, true) then
+          closed_early = true
+          ghostty.close()
+        end
+        return inner(argv, input)
+      end
+      ghostty.open("claude", {}, config, true)
+      assert.is_nil(terminals["CLAUDE-ID"])
+      assert.are.equal(1, #osascript_runs("close terminal"))
+      ghostty.open("claude", {}, config, true)
+      assert.are.equal(2, #osascript_runs("new surface configuration"))
+    end)
+
+    it("asks Ghostty once per turn of the event loop, and shows a hidden split once", function()
+      scheduled = {}
+      ghostty.open("claude", {}, config, true)
+      ghostty.open("claude", {}, config, false)
+      assert.are.equal(0, #osascript_runs("pid of terminal id"))
+      next_tick()
+      ghostty.simple_toggle("claude", {}, config)
+      assert.is_true(zoom)
+      next_tick()
+      -- A tree add of three files: each send opens Claude without focus.
+      for _ = 1, 3 do
+        ghostty.open("claude", {}, config, false)
+      end
+      assert.is_false(zoom)
+      assert.are.equal(2, #osascript_runs("pid of terminal id"))
+      assert.are.equal(2, #osascript_runs("toggle_split_zoom"))
+      next_tick()
+      ghostty.open("claude", {}, config, false)
+      assert.are.equal(3, #osascript_runs("pid of terminal id"))
+    end)
+
+    it("warns once per turn of the event loop when Ghostty does not answer", function()
+      ghostty.open("claude", {}, config, true)
+      scheduled = {}
+      local inner = responder
+      responder = function(argv, input)
+        if (input or ""):find("pid of terminal id", 1, true) then
+          return -1
+        end
+        return inner(argv, input)
+      end
+      for _ = 1, 3 do
+        ghostty.open("claude", {}, config, false)
+      end
+      assert.are.equal(1, #osascript_runs("pid of terminal id"))
+      assert.are.equal(1, #notifications)
     end)
 
     it("unzooms before it closes a hidden split", function()

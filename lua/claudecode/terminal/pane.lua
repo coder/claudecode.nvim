@@ -29,7 +29,7 @@ local utils = require("claudecode.utils")
 ---@field hide fun(handle: any): boolean Take the pane off screen and keep Claude running
 ---@field show fun(handle: any, placement: ClaudeCodePanePlacement): boolean Put a hidden pane back beside Neovim
 ---@field focus fun(handle: any): boolean
----@field close fun(handle: any)
+---@field close fun(handle: any): boolean Whether the pane is gone
 ---@field send fun(handle: any, text: string, submit: boolean): boolean Type `text` at Claude's prompt, then Enter when `submit`
 
 ---Runs a program to completion, without a shell, and returns its exit code and output. stdout and stderr are kept
@@ -83,6 +83,8 @@ function M.new(backend)
   local saved = _G.claudecode_pane_handles
   local handle = saved[backend.name]
   local spawning = false
+  -- A close that came while a spawn waited. The spawn closes the new pane when it returns.
+  local close_requested = false
 
   local function set_handle(new_handle)
     handle = new_handle
@@ -91,27 +93,64 @@ function M.new(backend)
   ---@type ClaudeCodeTerminalConfig
   local term_config = {}
 
+  -- The status until the next turn of the event loop. A tree add sends each file in one loop, and each send opens
+  -- Claude without focus: one query to the multiplexer serves them all.
+  ---@type { status: ClaudeCodePaneStatus?, warned: boolean? }?
+  local cached
+
+  ---@param status ClaudeCodePaneStatus?
+  local function remember(status)
+    local entry = { status = status }
+    cached = entry
+    vim.schedule(function()
+      if cached == entry then
+        cached = nil
+      end
+    end)
+  end
+
   ---The status of our pane. Forgets a pane that is gone, and adopts one this Neovim started before a plugin reload.
   ---@return ClaudeCodePaneStatus?
   local function current_status()
+    if cached then
+      return cached.status
+    end
     if handle == nil and backend.find then
       set_handle(backend.find())
     end
-    if handle == nil then
-      return nil
-    end
-    local status = backend.status(handle)
+    local status = handle ~= nil and backend.status(handle) or nil
     if status == nil then
       set_handle(nil)
     end
+    remember(status)
     return status
   end
 
   local function warn_unknown()
+    if cached and cached.warned then
+      return
+    end
+    if cached then
+      cached.warned = true
+    end
     vim.notify(
       string.format("ClaudeCode: could not ask %s about Claude's pane. Try again.", backend.name),
       vim.log.levels.WARN
     )
+  end
+
+  ---Closes our pane, and keeps its handle when the multiplexer did not close it, so that a later close can.
+  local function close_pane()
+    if backend.close(handle) then
+      set_handle(nil)
+      remember(nil)
+    else
+      cached = nil
+      vim.notify(
+        string.format("ClaudeCode: could not close Claude's %s pane. Try again.", backend.name),
+        vim.log.levels.WARN
+      )
+    end
   end
 
   ---@param config table
@@ -127,8 +166,9 @@ function M.new(backend)
     vim.api.nvim_create_autocmd("VimLeavePre", {
       group = vim.api.nvim_create_augroup("ClaudeCodePane_" .. backend.name, { clear = true }),
       callback = function()
-        -- Claude would stay connected to a server that is about to stop, as the native terminal does not.
-        if handle ~= nil and backend.status(handle) ~= nil then
+        -- Claude would stay connected to a server that is about to stop, as the native terminal does not. No status
+        -- query first: closing a pane that is gone does no harm, and each query can wait on the multiplexer.
+        if handle ~= nil then
           backend.close(handle)
         end
         set_handle(nil)
@@ -160,7 +200,12 @@ function M.new(backend)
       return
     elseif status ~= nil then
       if status == "hidden" then
-        backend.show(handle, placement(config))
+        -- Later sends in this turn of the loop must not show it again: for Ghostty, showing toggles a zoom.
+        if backend.show(handle, placement(config)) then
+          remember("visible")
+        else
+          cached = nil
+        end
       end
       if focus then
         backend.focus(handle)
@@ -221,6 +266,7 @@ function M.new(backend)
     -- The spawn waits on the multiplexer (up to a minute for Ghostty's consent dialog), and Neovim can run a callback
     -- that opens Claude meanwhile. That open must not start a second pane.
     spawning = true
+    close_requested = false
     local spawned, new_handle, err = pcall(backend.spawn, wrapped, spawn_opts)
     spawning = false
     if not spawned then
@@ -235,22 +281,34 @@ function M.new(backend)
       return
     end
     set_handle(new_handle)
+    remember("visible")
     close_on_exit()
     logger.debug("terminal", "Opened a " .. backend.name .. " pane for Claude")
+    if close_requested then
+      close_requested = false
+      close_pane()
+    end
   end
 
   function provider.close()
-    if current_status() ~= nil then
-      backend.close(handle)
+    if spawning then
+      close_requested = true
+      return
     end
-    set_handle(nil)
+    if current_status() ~= nil then
+      close_pane()
+    end
   end
 
   ---Shows a hidden pane with focus, hides a visible one, and opens one when there is none.
   function provider.simple_toggle(cmd_string, env_table, config)
     local status = current_status()
     if status == "visible" then
-      backend.hide(handle)
+      if backend.hide(handle) then
+        remember("hidden")
+      else
+        cached = nil
+      end
     elseif status == "unknown" then
       warn_unknown()
     else
