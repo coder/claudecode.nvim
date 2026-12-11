@@ -5,6 +5,7 @@ local M = {}
 
 local logger = require("claudecode.logger")
 local owned = require("claudecode.terminal.owned")
+local pane = require("claudecode.terminal.pane")
 local utils = require("claudecode.utils")
 
 local bufnr = nil
@@ -160,9 +161,10 @@ local function adopt_existing_terminal()
   return true
 end
 
----Stops a Claude that the snacks provider started before a reload. The provider choice changed since, so nothing
----controls that Claude, and it would run beside the one that this provider starts.
+---Stops a Claude that the snacks provider, or a pane provider (`rex`, `ghostty`), started before a reload. The provider
+---choice changed since, so nothing controls that Claude, and it would run beside the one that this provider starts.
 local function stop_snacks_terminal()
+  pane.stop_saved("native")
   if owned.stop_other(owned.SNACKS_MARK, "snacks") then
     vim.notify(
       "Stopped the Claude that the snacks provider started, because the native provider is in use.",

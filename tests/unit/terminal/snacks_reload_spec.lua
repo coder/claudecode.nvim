@@ -1572,6 +1572,56 @@ describe("claudecode.terminal.snacks after a module reload", function()
     assert.are.equal(2, #started)
   end)
 
+  describe("a Claude that a pane provider started", function()
+    local stops
+
+    before_each(function()
+      stops = {}
+      package.loaded["claudecode.terminal.pane"] = {
+        stop_saved = function(in_use)
+          table.insert(stops, { in_use = in_use, started = #started })
+          return false
+        end,
+      }
+      reload_snacks()
+    end)
+
+    after_each(function()
+      package.loaded["claudecode.terminal.pane"] = nil
+    end)
+
+    it("is closed before the snacks provider starts its own", function()
+      snacks_provider.open("claude", {}, config, true)
+
+      assert.are.same({ { in_use = "snacks", started = 0 } }, stops)
+      assert.are.equal(1, #started)
+    end)
+
+    it("is closed when close runs and the snacks provider tracks no terminal", function()
+      snacks_provider.close()
+
+      assert.are.same({ { in_use = "snacks", started = 0 } }, stops)
+    end)
+
+    it("starts no second Claude when a callback opened one while a failed close waited", function()
+      local reentered = false
+      package.loaded["claudecode.terminal.pane"].stop_saved = function()
+        -- The multiplexer did not answer: the close failed after its wait, which ran an open() from a callback. The
+        -- handle stays, so that open waits again, and runs no callback then.
+        if not reentered then
+          reentered = true
+          snacks_provider.open("claude", {}, config, true)
+        end
+        return true
+      end
+
+      snacks_provider.open("claude", {}, config, true)
+
+      assert.are.equal(1, #started)
+      assert.are.equal(1, running_count())
+    end)
+  end)
+
   describe("a Claude that the native provider started", function()
     local native_bufnr, native_jobid = 50, 5000
     local native_closed, native_available

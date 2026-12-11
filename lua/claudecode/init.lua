@@ -1196,7 +1196,7 @@ function M._create_commands()
     end, {
       nargs = "+",
       bang = true,
-      desc = "Send text to the open Claude Code terminal and submit it (! to insert without submitting; native/snacks providers only)",
+      desc = "Send text to the open Claude Code terminal and submit it (! to insert without submitting; native, snacks, rex and ghostty providers)",
     })
   else
     logger.error(

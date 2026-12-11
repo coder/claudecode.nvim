@@ -1,6 +1,6 @@
 == lua/claudecode/init.lua
-file lua/claudecode/init.lua db4b58226c39fd20
-block user_commands          cb431d84207039e1
+file lua/claudecode/init.lua e23305226780f84d
+block user_commands          8f38ba226c08c47a
 block send_at_mention        508de16084cc702a
 site lua/claudecode/init.lua: terminal.close() @ function M._create_commands()
 site lua/claudecode/init.lua: terminal.ensure_visible() @ function M.send_at_mention(file_path, start_line, end_line, context)
@@ -11,9 +11,9 @@ site lua/claudecode/init.lua: terminal.open({}, cmd_args) @ function M._create_c
 site lua/claudecode/init.lua: terminal.simple_toggle() @ function M._ensure_terminal_visible_if_connected()
 site lua/claudecode/init.lua: terminal.simple_toggle({}, cmd_args) @ function M._create_commands()
 == lua/claudecode/terminal.lua
-file lua/claudecode/terminal.lua e0d698185e5906cc
+file lua/claudecode/terminal.lua 813ad564d1b9c6ce
 block load_provider          6054d44a8928401c
-block get_provider           f04cd4256840da00
+block get_provider           20ecfb50e2cd016c
 block ensure_visible         14c1de4d02f650ed
 block term_open              6e952d7deb8ce28e
 block term_close             7dd2149a13205124
@@ -30,20 +30,22 @@ site lua/claudecode/terminal.lua: local function get_provider() @ local function
 site lua/claudecode/terminal.lua: local function load_provider(provider_name) @ local function load_provider(provider_name)
 site lua/claudecode/terminal.lua: local native_provider = load_provider("native") @ local function get_provider()
 site lua/claudecode/terminal.lua: local none_provider = load_provider("none") @ local function get_provider()
+site lua/claudecode/terminal.lua: local pane_provider = load_provider(defaults.provider) @ local function get_provider()
 site lua/claudecode/terminal.lua: local provider = get_provider() @ function M._get_managed_terminal_for_test()
 site lua/claudecode/terminal.lua: local provider = get_provider() @ function M.hide_float(tab)
+site lua/claudecode/terminal.lua: local provider = get_provider() @ function M.send_to_terminal(text, opts)
 site lua/claudecode/terminal.lua: local provider = get_provider() @ local function ensure_terminal_visible_no_focus(opts_override, cmd_args)
 site lua/claudecode/terminal.lua: local snacks_provider = load_provider("snacks") @ local function get_provider()
 site lua/claudecode/terminal.lua: local snacks_provider = load_provider("snacks") @ local function get_provider()
 site lua/claudecode/terminal.lua: return get_provider().get_active_bufnr() @ function M.get_active_terminal_bufnr()
 == lua/claudecode/terminal/native.lua
-file lua/claudecode/terminal/native.lua f7e0fb030c0c487d
+file lua/claudecode/terminal/native.lua 995977c0926f038f
 block is_last_window         ca717305ec122468
 block is_valid               d3f215f69bdc28bf
 block forget_exited          2ab5742b54f43e66
 block forget_ended           aec79589d4546ab6
 block adopt                  c89db8a9183c7aff
-block stop_snacks            3b6ad0bb3ca53456
+block stop_snacks            7f9f6f6cdd7f0f44
 block start_terminal         4a5167f7b2733904
 block open_terminal          588edf5c85e83068
 block close_terminal         58ef17ed38295567
@@ -129,7 +131,7 @@ site lua/claudecode/terminal/owned.lua: local function stop_buffer(buf, mark) @ 
 site lua/claudecode/terminal/owned.lua: vim.wait(1000, function() @ function M.wait_for_exec(jobid)
 site lua/claudecode/terminal/owned.lua: vim.wait(1000, function() @ local function stop_buffer(buf, mark)
 == lua/claudecode/terminal/snacks.lua
-file lua/claudecode/terminal/snacks.lua 154059961dfa8a1a
+file lua/claudecode/terminal/snacks.lua c77c33d5c534e794
 block snacks_available       4023f2a3d4a90e0e
 block snacks_events          6db7bed40172cc23
 block cc_is_visible          8790d471872e649b
@@ -145,7 +147,7 @@ block snacks_wrap            1615c2049596074d
 block snacks_upgrade_wrapper a0f108ee3a1c5ada
 block snacks_adopted_config  34dc397ccedfb0a9
 block snacks_adopt           f1b5635b51fc6ec8
-block snacks_stop_native     4eb23f341fda78b3
+block snacks_stop_native     fd0fe6f01367f3f3
 block snacks_open            07270833be7691d1
 block snacks_close           aa433d2d616b97da
 block snacks_simple_toggle   01830b5ae73c3329

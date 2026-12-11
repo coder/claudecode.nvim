@@ -40,7 +40,7 @@
 ---@alias ClaudeCodeSplitSide "left"|"right"
 
 -- In-tree terminal provider names
----@alias ClaudeCodeTerminalProviderName "auto"|"snacks"|"native"|"external"|"none"
+---@alias ClaudeCodeTerminalProviderName "auto"|"snacks"|"native"|"external"|"none"|"rex"|"ghostty"
 
 -- Terminal provider-specific options
 ---@class ClaudeCodeTerminalProviderOptions
@@ -83,6 +83,7 @@
 ---@field get_active_bufnr fun(): number?
 ---@field is_available fun(): boolean
 ---@field ensure_visible? function
+---@field send_text? fun(text: string, submit: boolean): boolean Type text into a Claude that runs outside Neovim (`text` has "\n" line breaks only); `send_to_terminal` uses it instead of the buffer's channel
 ---@field hide_float? fun(tab: number?): boolean Hide the terminal when it is a visible float, so that it does not cover a diff; with `tab`, only a float in that tab. True when it hid one
 ---@field _get_terminal_for_test fun(): table?
 

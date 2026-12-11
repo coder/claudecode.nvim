@@ -130,9 +130,9 @@ site lua/claudecode/diff_inline.lua: if diff_data.resolution_callback then @ fun
 site lua/claudecode/diff_inline.lua: if diff_data.resolution_callback then @ function M.resolve_inline_as_saved(tab_name, diff_data)
 site lua/claudecode/diff_inline.lua: resolution_callback = resolution_callback, @ function M.setup_inline_diff(params, resolution_callback, config)
 == lua/claudecode/health.lua
-file lua/claudecode/health.lua 715d79c89291f563
+file lua/claudecode/health.lua a5e9588a973330ce
 == lua/claudecode/init.lua
-file lua/claudecode/init.lua db4b58226c39fd20
+file lua/claudecode/init.lua e23305226780f84d
 block user_close_all         10e024fd8ada1c16
 site lua/claudecode/init.lua: local pending = diff.close_pending_diffs("user command") @ function M._create_commands()
 site lua/claudecode/init.lua: local rejected = diff.close_rejected_diffs("user command") @ function M._create_commands()
@@ -172,19 +172,25 @@ file lua/claudecode/server/tcp.lua 610f324845bca7b5
 == lua/claudecode/server/utils.lua
 file lua/claudecode/server/utils.lua 2915ae87b48f04ca
 == lua/claudecode/terminal.lua
-file lua/claudecode/terminal.lua e0d698185e5906cc
+file lua/claudecode/terminal.lua 813ad564d1b9c6ce
 == lua/claudecode/terminal/external.lua
 file lua/claudecode/terminal/external.lua 067b672c0fbb601d
+== lua/claudecode/terminal/ghostty.lua
+file lua/claudecode/terminal/ghostty.lua aa858c5f2b6115b8
 == lua/claudecode/terminal/native.lua
-file lua/claudecode/terminal/native.lua f7e0fb030c0c487d
+file lua/claudecode/terminal/native.lua 995977c0926f038f
 == lua/claudecode/terminal/none.lua
 file lua/claudecode/terminal/none.lua b00f2118deba82f9
 == lua/claudecode/terminal/owned.lua
 file lua/claudecode/terminal/owned.lua a7a29f9f0cbde8eb
+== lua/claudecode/terminal/pane.lua
+file lua/claudecode/terminal/pane.lua 5182ee7d11673545
 == lua/claudecode/terminal/paste_fix.lua
 file lua/claudecode/terminal/paste_fix.lua a6b8220a9665763f
+== lua/claudecode/terminal/rex.lua
+file lua/claudecode/terminal/rex.lua ec7bd3af15a65ca9
 == lua/claudecode/terminal/snacks.lua
-file lua/claudecode/terminal/snacks.lua 154059961dfa8a1a
+file lua/claudecode/terminal/snacks.lua c77c33d5c534e794
 == lua/claudecode/tools/check_document_dirty.lua
 file lua/claudecode/tools/check_document_dirty.lua 8aae0e85c2f4d383
 == lua/claudecode/tools/close_all_diff_tabs.lua
@@ -218,7 +224,7 @@ file lua/claudecode/tools/open_file.lua 8ce0857bca852c81
 == lua/claudecode/tools/save_document.lua
 file lua/claudecode/tools/save_document.lua 584b046bec6cb1f6
 == lua/claudecode/types.lua
-file lua/claudecode/types.lua 69e2907853403759
+file lua/claudecode/types.lua fa1fca563d66ed24
 == lua/claudecode/utils.lua
 file lua/claudecode/utils.lua db528299a61402d2
 block windows_allowed        18775c4d18350663
