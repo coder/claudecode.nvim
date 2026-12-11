@@ -82,8 +82,9 @@ function M.new(backend)
   _G.claudecode_pane_handles = _G.claudecode_pane_handles or {}
   local saved = _G.claudecode_pane_handles
   local handle = saved[backend.name]
-  local spawning = false
-  -- A close that came while a spawn waited. The spawn closes the new pane when it returns.
+  -- An open, close or toggle is under way (see `exclusive`).
+  local busy = false
+  -- A close that came while another operation waited. That operation closes the pane when it is done.
   local close_requested = false
 
   local function set_handle(new_handle)
@@ -184,14 +185,38 @@ function M.new(backend)
     end
   end
 
+  ---Runs `fn` as the only operation on the pane. Each backend call waits on the multiplexer (a spawn up to a minute, for
+  ---Ghostty's consent dialog), and while it waits Neovim can run a callback that opens or closes Claude. Such an open
+  ---returns at once, so it cannot start a second pane or have its handle dropped by a close, and such a close runs
+  ---once `fn` is done.
+  ---@param fn function
+  local function exclusive(fn, ...)
+    if busy then
+      return
+    end
+    busy = true
+    close_requested = false
+    -- pcall: a backend can raise on the multiplexer's output, and `busy` must not stay set.
+    local ok, err = pcall(fn, ...)
+    if ok and close_requested then
+      ok, err = pcall(function()
+        if current_status() ~= nil then
+          close_pane()
+        end
+      end)
+    end
+    busy = false
+    close_requested = false
+    if not ok then
+      error(err, 0)
+    end
+  end
+
   ---@param cmd_string string
   ---@param env_table table
   ---@param config table
   ---@param focus boolean?
-  function provider.open(cmd_string, env_table, config, focus)
-    if spawning then
-      return
-    end
+  local function open(cmd_string, env_table, config, focus)
     focus = focus ~= false
     config = config or term_config
     local status = current_status()
@@ -263,12 +288,7 @@ function M.new(backend)
     spawn_opts.cwd = config.cwd or vim.fn.getcwd()
     spawn_opts.focus = focus
     spawn_opts.keep_open = config.auto_close == false
-    -- The spawn waits on the multiplexer (up to a minute for Ghostty's consent dialog), and Neovim can run a callback
-    -- that opens Claude meanwhile. That open must not start a second pane.
-    spawning = true
-    close_requested = false
     local spawned, new_handle, err = pcall(backend.spawn, wrapped, spawn_opts)
-    spawning = false
     if not spawned then
       new_handle, err = nil, new_handle
     end
@@ -284,24 +304,26 @@ function M.new(backend)
     remember("visible")
     close_on_exit()
     logger.debug("terminal", "Opened a " .. backend.name .. " pane for Claude")
-    if close_requested then
-      close_requested = false
-      close_pane()
-    end
+  end
+
+  function provider.open(cmd_string, env_table, config, focus)
+    exclusive(open, cmd_string, env_table, config, focus)
   end
 
   function provider.close()
-    if spawning then
+    if busy then
       close_requested = true
       return
     end
-    if current_status() ~= nil then
-      close_pane()
-    end
+    exclusive(function()
+      if current_status() ~= nil then
+        close_pane()
+      end
+    end)
   end
 
   ---Shows a hidden pane with focus, hides a visible one, and opens one when there is none.
-  function provider.simple_toggle(cmd_string, env_table, config)
+  local function toggle(cmd_string, env_table, config)
     local status = current_status()
     if status == "visible" then
       if backend.hide(handle) then
@@ -312,8 +334,12 @@ function M.new(backend)
     elseif status == "unknown" then
       warn_unknown()
     else
-      provider.open(cmd_string, env_table, config, true)
+      open(cmd_string, env_table, config, true)
     end
+  end
+
+  function provider.simple_toggle(cmd_string, env_table, config)
+    exclusive(toggle, cmd_string, env_table, config)
   end
 
   ---Neovim has the focus whenever this runs from one of its keys, so it always moves focus to the pane.

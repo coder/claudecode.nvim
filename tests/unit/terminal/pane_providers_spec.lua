@@ -475,6 +475,23 @@ describe("multiplexer pane providers", function()
       assert.is_nil(blocks["block:claude"])
     end)
 
+    it("starts one block when Neovim opens Claude while the first open looks for an adopted block", function()
+      local inner = responder
+      local reentered = false
+      responder = function(argv, input)
+        -- The lookup's answer, from before the callback runs.
+        local code, stdout, stderr = inner(argv, input)
+        if not reentered and argv[3] == "block" and argv[4] == "ls" then
+          reentered = true
+          rex.open("claude", {}, config, false)
+        end
+        return code, stdout, stderr
+      end
+      rex.open("claude", {}, config, true)
+      assert.is_true(reentered)
+      assert.are.equal(1, #runs_with("split"))
+    end)
+
     it("closes a block that is gone without a status query when Neovim exits", function()
       rex.open("claude", {}, config, true)
       blocks = {}
@@ -808,6 +825,27 @@ describe("multiplexer pane providers", function()
       assert.are.equal(1, #osascript_runs("close terminal"))
       ghostty.open("claude", {}, config, true)
       assert.are.equal(2, #osascript_runs("new surface configuration"))
+    end)
+
+    it("starts no split while a close waits, so the close cannot drop the new split's handle", function()
+      ghostty.open("claude", {}, config, true)
+      local inner = responder
+      local reentered = false
+      responder = function(argv, input)
+        local code, stdout, stderr = inner(argv, input)
+        if not reentered and (input or ""):find("close terminal", 1, true) then
+          reentered = true
+          ghostty.open("claude", {}, config, false)
+        end
+        return code, stdout, stderr
+      end
+      ghostty.close()
+      assert.is_true(reentered)
+      assert.are.equal(1, #osascript_runs("new surface configuration"))
+      ghostty.open("claude", {}, config, true)
+      assert.are.equal(2, #osascript_runs("new surface configuration"))
+      ghostty.close()
+      assert.is_nil(terminals["CLAUDE-ID"])
     end)
 
     it("asks Ghostty once per turn of the event loop, and shows a hidden split once", function()

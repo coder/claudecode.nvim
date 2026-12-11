@@ -184,7 +184,7 @@ file lua/claudecode/terminal/none.lua b00f2118deba82f9
 == lua/claudecode/terminal/owned.lua
 file lua/claudecode/terminal/owned.lua a7a29f9f0cbde8eb
 == lua/claudecode/terminal/pane.lua
-file lua/claudecode/terminal/pane.lua 2981f219aa9a5573
+file lua/claudecode/terminal/pane.lua 64b8dfcd2a0926b2
 == lua/claudecode/terminal/paste_fix.lua
 file lua/claudecode/terminal/paste_fix.lua a6b8220a9665763f
 == lua/claudecode/terminal/rex.lua
