@@ -1146,7 +1146,8 @@ The plugin runs the CLI through a [terminal provider](./lua/claudecode/terminal/
 - `dev-config.lua` returns a lazy.nvim plugin spec for local development: `"coder/claudecode.nvim"` with `dev = true`, a
   `cmd` list of `:ClaudeCode*` command stubs (it omits `ClaudeCodeSendText`), `<leader>a*` `keys` mappings, and `opts` that set only
   `focus_after_send = true` [dev-config.lua:return]. The plugin never `require`s it. It has no side effects until a user
-  symlinks it into a Neovim config (see the comment at the top of the file).
+  symlinks it into a Neovim config (see the comment at the top of the file). The `netrw`, `oil`, `mini-files`, `nvim-tree`
+  and `pane-providers` fixtures symlink it as `lua/plugins/dev-claudecode.lua`, so a change to it changes those fixtures.
 
 ### Subdirectories & System Boundaries
 

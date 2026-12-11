@@ -58,7 +58,7 @@ return {
     { "<leader>ad", "<cmd>ClaudeCodeDiffDeny<cr>", desc = "Deny diff" },
   },
 
-  -- Development configuration - all options shown with defaults commented out
+  -- Development configuration - `focus_after_send` is active; other options show their defaults, commented out
   ---@type PartialClaudeCodeConfig
   opts = {
     -- Server Configuration
@@ -93,7 +93,7 @@ return {
     --   split_side = "right",                     -- "left" or "right"
     --   split_width_percentage = 0.30,            -- Width as percentage (0.0 to 1.0)
     --   diff_split_width_percentage = 0.20,       -- Optional: terminal width while a diff is open (defaults to split_width_percentage)
-    --   provider = "auto",                        -- "auto", "snacks", or "native"
+    --   provider = "auto",                        -- "auto", "snacks", "native", "rex", "ghostty", "external", or "none"
     --   show_native_term_exit_tip = true,         -- Show exit tip for native terminal
     --   auto_close = true,                        -- Auto-close terminal after command completion
     --   snacks_win_opts = {},                     -- Opts to pass to `Snacks.terminal.open()`
