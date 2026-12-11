@@ -528,6 +528,36 @@ describe("multiplexer pane providers", function()
       assert.is_truthy(notifications[2].msg:find("the snacks provider started", 1, true))
     end)
 
+    it("closes its block for another provider after a reload, and only once", function()
+      rex.open("claude", {}, config, true)
+      reload("rex")
+      local pane = require("claudecode.terminal.pane")
+      assert.is_true(pane.stop_saved("native"))
+      assert.is_nil(blocks["block:claude"])
+      assert.is_truthy(notifications[1].msg:find("the rex provider started, because the native provider", 1, true))
+      assert.is_false(pane.stop_saved("native"))
+      assert.are.equal(1, #runs_with("close"))
+      -- The close stops no Claude of the native or snacks provider: that one is starting.
+      rex.open("claude", {}, config, true)
+      reload("rex")
+      in_editor.native = true
+      require("claudecode.terminal.pane").stop_saved("native")
+      assert.is_true(in_editor.native)
+    end)
+
+    it("keeps the handle of a block that Rex did not close for another provider", function()
+      rex.open("claude", {}, config, true)
+      local inner = responder
+      responder = function(argv, input)
+        if argv[3] == "block" and argv[4] == "close" then
+          return 1, "", "Error: request timed out"
+        end
+        return inner(argv, input)
+      end
+      assert.is_false(require("claudecode.terminal.pane").stop_saved("snacks"))
+      assert.is_not_nil(_G.claudecode_pane_handles.rex)
+    end)
+
     it("leaves Neovim's terminals alone when it shows a block that runs", function()
       rex.open("claude", {}, config, true)
       in_editor.native = true
@@ -954,6 +984,27 @@ describe("multiplexer pane providers", function()
       end
       assert.are.equal(1, #osascript_runs("pid of terminal id"))
       assert.are.equal(1, #notifications)
+    end)
+
+    it("closes a split that the ghostty provider started when the rex provider starts Claude", function()
+      ghostty.open("claude", {}, config, true)
+      local rex = reload("rex")
+      rex.setup(config)
+      responder = (function(ghostty_responder)
+        return function(argv, input)
+          if argv[1] == "rex" then
+            if argv[3] == "split" then
+              return 0, '{"block_ids":["block:claude"]}'
+            end
+            return 0, '{"blocks":[]}'
+          end
+          return ghostty_responder(argv, input)
+        end
+      end)(responder)
+      rex.open("claude", {}, config, true)
+      assert.is_nil(terminals["CLAUDE-ID"])
+      assert.is_nil(_G.claudecode_pane_handles.ghostty)
+      assert.is_truthy(notifications[1].msg:find("the ghostty provider started, because the rex provider", 1, true))
     end)
 
     it("unzooms before it closes a hidden split", function()

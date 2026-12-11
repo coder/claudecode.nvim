@@ -69,6 +69,41 @@ function M.run(argv, input, timeout_ms)
   return code, table.concat(stdout, "\n"), table.concat(stderr, "\n")
 end
 
+-- The pane providers, by name: rex and ghostty. Each loaded one registers in `closers` a close of its saved pane
+-- that, unlike its `close`, stops no Claude of another provider.
+local PANE_PROVIDERS = { "rex", "ghostty" }
+---@type table<string, fun()>
+local closers = {}
+
+---Closes a pane that the `rex` or `ghostty` provider started before a reload changed the provider to `in_use`. Its
+---handle stays in `_G.claudecode_pane_handles`, which a reload keeps. Nothing else controls that Claude, and it would
+---stay connected beside the one that `in_use` starts. Each close waits on the multiplexer, which runs scheduled callbacks.
+---@param in_use string The provider now in use
+---@return boolean stopped Whether a pane was closed
+function M.stop_saved(in_use)
+  local handles = _G.claudecode_pane_handles or {}
+  local stopped = false
+  for _, name in ipairs(PANE_PROVIDERS) do
+    if name ~= in_use and handles[name] ~= nil then
+      -- Loading the provider registers its closer.
+      require("claudecode.terminal." .. name)
+      closers[name]()
+      if handles[name] == nil then
+        stopped = true
+        vim.notify(
+          string.format(
+            "Stopped the Claude that the %s provider started, because the %s provider is in use.",
+            name,
+            in_use
+          ),
+          vim.log.levels.WARN
+        )
+      end
+    end
+  end
+  return stopped
+end
+
 -- Sources the env file named by $0, deletes it, and runs the command. No apostrophe: Ghostty cannot start one.
 local ENV_LOADER = 'set -a; . "$0"; set +a; rm -f -- "$0"; exec "$@"'
 
@@ -141,9 +176,11 @@ function M.new(backend)
     )
   end
 
-  ---Stops a Claude that the native or snacks provider started in a Neovim terminal before a reload changed the provider.
-  ---Nothing controls that Claude any more, and it would stay connected beside the one in the pane.
-  local function stop_in_editor_claude()
+  ---Stops a Claude that another provider started before a reload changed the provider: native or snacks in a Neovim
+  ---terminal, or the other pane provider. Nothing controls that Claude any more, and it would stay connected beside
+  ---the one in this pane.
+  local function stop_other_claude()
+    M.stop_saved(backend.name)
     for _, other in ipairs({ { owned.NATIVE_MARK, "native" }, { owned.SNACKS_MARK, "snacks" } }) do
       if owned.stop_other(other[1], other[2]) then
         vim.notify(
@@ -233,6 +270,14 @@ function M.new(backend)
     return result
   end
 
+  closers[backend.name] = function()
+    exclusive(function()
+      if current_status() ~= nil then
+        close_pane()
+      end
+    end)
+  end
+
   ---@param cmd_string string
   ---@param env_table table
   ---@param config table
@@ -309,7 +354,7 @@ function M.new(backend)
     spawn_opts.cwd = config.cwd or vim.fn.getcwd()
     spawn_opts.focus = focus
     spawn_opts.keep_open = config.auto_close == false
-    stop_in_editor_claude()
+    stop_other_claude()
     local spawned, new_handle, err = pcall(backend.spawn, wrapped, spawn_opts)
     if not spawned then
       new_handle, err = nil, new_handle
@@ -341,7 +386,7 @@ function M.new(backend)
       if current_status() ~= nil then
         close_pane()
       else
-        stop_in_editor_claude()
+        stop_other_claude()
       end
     end)
   end

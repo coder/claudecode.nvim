@@ -5,6 +5,7 @@ local M = {}
 
 local snacks_available, Snacks = pcall(require, "snacks")
 local owned = require("claudecode.terminal.owned")
+local pane = require("claudecode.terminal.pane")
 local utils = require("claudecode.utils")
 local terminal = nil
 -- True while Snacks.terminal.open runs in M.open. `terminal` is set only after it returns.
@@ -680,12 +681,13 @@ local function adopt_existing_terminal(config)
   end
 end
 
----Stops a Claude that the native provider started before a reload. The provider choice changed since, so nothing
----controls that Claude, and it would run beside the one that this provider starts.
+---Stops a Claude that the native provider, or a pane provider (`rex`, `ghostty`), started before a reload. The provider
+---choice changed since, so nothing controls that Claude, and it would run beside the one that this provider starts.
 ---@return boolean stopped
 local function stop_native_terminal()
+  local stopped_pane = pane.stop_saved("snacks")
   if not owned.stop_other(owned.NATIVE_MARK, "native") then
-    return false
+    return stopped_pane
   end
   vim.notify(
     "Stopped the Claude that the native provider started, because the snacks provider is in use.",
