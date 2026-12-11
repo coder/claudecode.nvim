@@ -109,6 +109,28 @@ describe("diff cleanup while Neovim refuses window changes", function()
         assert.same({ "DIFF_REJECTED" }, vim.tbl_map(texts, answers[newer.tab]))
       end)
 
+      if not window_lock.command_line_window_refuses() then
+        it("closes both diffs at once from the command-line window, which allows window changes", function()
+          local older, newer = open_two_diffs(layout)
+          local during
+
+          window_lock.in_open_command_line_window(function()
+            diff.close_diffs_for_client(client.id, "client disconnected")
+            during = {
+              registered = vim.tbl_keys(diff._get_active_diffs()),
+              left = windows_and_buffers_left({ older, newer }),
+            }
+          end)
+
+          assert.same({}, during.registered, "no diff waits for the gate")
+          assert.same({}, during.left, "their windows and buffers close at once")
+          assert.same({ "DIFF_REJECTED" }, vim.tbl_map(texts, answers[older.tab]))
+          assert.same({ "DIFF_REJECTED" }, vim.tbl_map(texts, answers[newer.tab]))
+          assert.equal(2, #closed, "each diff fires ClaudeCodeDiffClosed once")
+          assert.equal("", vim.fn.getcmdwintype(), "the command-line window is closed")
+        end)
+      end
+
       for _, lock in ipairs(window_lock.states) do
         describe("when " .. lock.name, function()
           it("answers both waiting calls once and does not raise", function()
@@ -194,6 +216,24 @@ describe("diff cleanup while Neovim refuses window changes", function()
   end
 
   describe("with a diff in its own tab", function()
+    if not window_lock.command_line_window_refuses() then
+      it("closes the tab at once from the command-line window, which allows window changes", function()
+        local tab = open_diff("tabbed.txt", "vertical", { open_in_new_tab = true })
+        assert.equal(2, #vim.api.nvim_list_tabpages(), "the diff opened its own tab")
+        vim.api.nvim_set_current_tabpage(diff._get_active_diffs()[tab].original_tab_number)
+        local tabs_during
+
+        window_lock.in_open_command_line_window(function()
+          diff.close_diffs_for_client(client.id, "client disconnected")
+          tabs_during = #vim.api.nvim_list_tabpages()
+        end)
+
+        assert.same({ "DIFF_REJECTED" }, vim.tbl_map(texts, answers[tab]))
+        assert.equal(1, tabs_during, "the diff's tab closes at once")
+        assert.same({}, diff._get_active_diffs())
+      end)
+    end
+
     for _, lock in ipairs(window_lock.states) do
       it("closes the tab after the lock when " .. lock.name, function()
         local tab = open_diff("tabbed.txt", "vertical", { open_in_new_tab = true })

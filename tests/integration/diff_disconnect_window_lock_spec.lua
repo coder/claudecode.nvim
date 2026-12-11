@@ -153,16 +153,21 @@ describe("a Claude client that disconnects while Neovim refuses window changes",
     local windows_before = #vim.api.nvim_list_wins()
     open_two_diffs()
 
-    local window_type, in_window
+    local window_type, in_window, cmdwin
     vim.api.nvim_create_autocmd("CmdwinEnter", {
       once = true,
       callback = function()
+        cmdwin = vim.api.nvim_get_current_win()
         window_type = vim.fn.getcmdwintype()
         claude_exits()
         in_window = statuses()
       end,
     })
     vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("q:", true, false, true), "x", false)
+    -- Neovim 0.13 leaves the command-line window open when the keys run out: the user leaves it.
+    if vim.fn.getcmdwintype() ~= "" then
+      vim.api.nvim_win_close(cmdwin, true)
+    end
 
     assert.equal(":", window_type, "the user was in the command-line window when Claude left")
     if window_lock.command_line_window_refuses() then
