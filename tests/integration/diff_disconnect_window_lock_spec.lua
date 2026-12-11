@@ -16,6 +16,7 @@ describe("a Claude client that disconnects while Neovim refuses window changes",
   local claudecode = require("claudecode")
   local diff = require("claudecode.diff")
   local frame = require("claudecode.server.frame")
+  local window_lock = require("tests.helpers.window_lock")
   local uv = vim.uv or vim.loop
   local config_dir, real_config_dir, dir, client, inbox
 
@@ -164,7 +165,12 @@ describe("a Claude client that disconnects while Neovim refuses window changes",
     vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("q:", true, false, true), "x", false)
 
     assert.equal(":", window_type, "the user was in the command-line window when Claude left")
-    assert.same({ ["tab_a.txt"] = "pending", ["tab_b.txt"] = "pending" }, in_window, "the cleanup waited")
+    if window_lock.command_line_window_refuses() then
+      assert.same({ ["tab_a.txt"] = "pending", ["tab_b.txt"] = "pending" }, in_window, "the cleanup waited")
+    else
+      -- Neovim 0.13 allows window changes in the command-line window, so the cleanup does not wait.
+      assert.same({}, in_window, "the cleanup ran at once")
+    end
     assert_closed_after_the_lock(windows_before + 1)
   end)
 

@@ -252,7 +252,8 @@ describe("paths that tear a diff down while Neovim refuses window changes", func
     end
 
     local timers
-    window_lock.in_command_line_window(function()
+    -- The command-line window where Neovim refuses window changes there (0.12), textlock where it does not (0.13).
+    window_lock.states[1].enter(function()
       timers = timers_armed_by(function()
         for _, connection in ipairs(early) do
           connection.handle:close()

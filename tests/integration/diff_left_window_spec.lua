@@ -10,6 +10,7 @@ end
 describe("diff mode in a window that left a split diff", function()
   local diff = require("claudecode.diff")
   local tools = require("claudecode.tools.init")
+  local window_lock = require("tests.helpers.window_lock")
   local tab = "✻ [Claude Code] left_window.txt ⧉"
   local dir, file, answers
 
@@ -313,8 +314,10 @@ describe("diff mode in a window that left a split diff", function()
 
         assert.is_true(outcome[1], "close_tab did not raise")
         assert.equal("TAB_CLOSED", outcome[2].result.content[1].text)
-        assert.is_true(while_open.registered, "the diff waits while Neovim refuses window changes")
-        assert.is_true(while_open.copy_diff, "Neovim refused diffoff in the command-line window")
+        -- Neovim 0.13 allows window changes in the command-line window, so there the diff closes at once.
+        local refuses = window_lock.command_line_window_refuses()
+        assert.equal(refuses, while_open.registered, "the diff waits only while Neovim refuses window changes")
+        assert.equal(refuses, while_open.copy_diff, "the copy keeps diff mode only while Neovim refuses diffoff")
         local closed = vim.wait(2000, function()
           return diff._get_active_diffs()[tab] == nil
         end, 10)
