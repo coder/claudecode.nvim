@@ -190,14 +190,16 @@ function M.new(backend)
   ---returns at once, so it cannot start a second pane or have its handle dropped by a close, and such a close runs
   ---once `fn` is done.
   ---@param fn function
+  ---@return any result What `fn` returned, or nil when another operation is under way
   local function exclusive(fn, ...)
     if busy then
-      return
+      return nil
     end
     busy = true
     close_requested = false
     -- pcall: a backend can raise on the multiplexer's output, and `busy` must not stay set.
     local ok, err = pcall(fn, ...)
+    local result = ok and err or nil
     if ok and close_requested then
       ok, err = pcall(function()
         if current_status() ~= nil then
@@ -210,6 +212,7 @@ function M.new(backend)
     if not ok then
       error(err, 0)
     end
+    return result
   end
 
   ---@param cmd_string string
@@ -367,15 +370,23 @@ function M.new(backend)
   ---@param submit boolean
   ---@return boolean
   function provider.send_text(text, submit)
-    if current_status() == nil then
-      logger.warn("terminal", "Cannot send text: no Claude " .. backend.name .. " pane is running.")
+    -- Under the same guard as open and close: a close from a callback during the status query must not leave the
+    -- send with a pane that is gone.
+    if busy then
+      logger.warn("terminal", "Cannot send text: the Claude " .. backend.name .. " pane is being opened or closed.")
       return false
     end
-    if not backend.send(handle, text, submit) then
-      logger.warn("terminal", "Cannot send text: the " .. backend.name .. " pane did not take it.")
-      return false
-    end
-    return true
+    return exclusive(function()
+      if current_status() == nil then
+        logger.warn("terminal", "Cannot send text: no Claude " .. backend.name .. " pane is running.")
+        return false
+      end
+      if not backend.send(handle, text, submit) then
+        logger.warn("terminal", "Cannot send text: the " .. backend.name .. " pane did not take it.")
+        return false
+      end
+      return true
+    end) == true
   end
 
   return provider

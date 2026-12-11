@@ -848,6 +848,42 @@ describe("multiplexer pane providers", function()
       assert.is_nil(terminals["CLAUDE-ID"])
     end)
 
+    it("sends nothing to a split that a close from a callback removed during the send's status query", function()
+      ghostty.open("claude", {}, config, true)
+      local inner = responder
+      local reentered = false
+      responder = function(argv, input)
+        local code, stdout, stderr = inner(argv, input)
+        if not reentered and (input or ""):find("pid of terminal id", 1, true) then
+          reentered = true
+          ghostty.close()
+        end
+        return code, stdout, stderr
+      end
+      assert.is_true(ghostty.send_text("hello", true))
+      assert.is_true(reentered)
+      -- The close waited for the send, then closed the split.
+      assert.is_nil(terminals["CLAUDE-ID"])
+      assert.are.equal(1, #osascript_runs("input text"))
+      assert.is_false(ghostty.send_text("again", true))
+      assert.are.equal(1, #osascript_runs("input text"))
+    end)
+
+    it("does not send while a split is starting", function()
+      local inner = responder
+      local sent
+      responder = function(argv, input)
+        if sent == nil and (input or ""):find("new surface configuration", 1, true) then
+          sent = ghostty.send_text("early", true)
+        end
+        return inner(argv, input)
+      end
+      ghostty.open("claude", {}, config, true)
+      assert.is_false(sent)
+      assert.are.equal(0, #osascript_runs("input text"))
+      assert.is_truthy(warnings[#warnings]:match("being opened or closed"))
+    end)
+
     it("asks Ghostty once per turn of the event loop, and shows a hidden split once", function()
       scheduled = {}
       ghostty.open("claude", {}, config, true)
