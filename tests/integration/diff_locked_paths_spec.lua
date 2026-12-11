@@ -153,6 +153,29 @@ describe("paths that tear a diff down while Neovim refuses window changes", func
     _G.claude_deferred_responses = nil
   end)
 
+  if not window_lock.command_line_window_refuses() then
+    it(
+      "the server stops from the command-line window, which allows window changes, and closes the diffs at once",
+      function()
+        local claude = connect(true)
+        local windows_before = #vim.api.nvim_list_wins()
+        open_two_diffs(claude)
+
+        local stopped, stop_error, in_window
+        window_lock.in_open_command_line_window(function()
+          stopped, stop_error = pcall(claudecode.stop)
+          in_window = { statuses = statuses(), running = claudecode.state.server ~= nil }
+        end)
+
+        assert.is_true(stopped, "the server stop raised: " .. tostring(stop_error))
+        assert.is_false(in_window.running, "the server is stopped")
+        assert.same({}, in_window.statuses, "the diffs close at once")
+        assert.equal(windows_before + 1, #vim.api.nvim_list_wins(), "no diff window is left on screen")
+        assert.equal("", vim.v.errmsg)
+      end
+    )
+  end
+
   for _, lock in ipairs(window_lock.states) do
     describe("when " .. lock.name, function()
       it("the server stops without raising, answers both calls, and the diffs close after the lock", function()
@@ -252,7 +275,8 @@ describe("paths that tear a diff down while Neovim refuses window changes", func
     end
 
     local timers
-    window_lock.in_command_line_window(function()
+    -- The command-line window where Neovim refuses window changes there (0.12), textlock where it does not (0.13).
+    window_lock.states[1].enter(function()
       timers = timers_armed_by(function()
         for _, connection in ipairs(early) do
           connection.handle:close()

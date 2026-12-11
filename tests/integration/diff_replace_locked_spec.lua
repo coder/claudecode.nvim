@@ -92,6 +92,35 @@ describe("a replacing openDiff while Neovim refuses window changes", function()
 
   for _, layout in ipairs({ "vertical", "unified" }) do
     for _, kinds in ipairs({ { "existing", "new" }, { "new", "existing" } }) do
+      if not window_lock.command_line_window_refuses() then
+        it(
+          "in the "
+            .. layout
+            .. " layout, replaces an old diff of a "
+            .. kinds[1]
+            .. " file with a new of a "
+            .. kinds[2]
+            .. " file from the command-line window, which allows window changes",
+          function()
+            diff.setup({ terminal = { provider = "none" }, diff_opts = { layout = layout } })
+            open_diff("old", kinds[1])
+            vim.cmd("tabnew")
+            local during = {}
+
+            window_lock.in_open_command_line_window(function()
+              open_diff("new", kinds[2])
+              during.registered = vim.tbl_keys(diff._get_active_diffs())
+            end)
+
+            assert.same({ "DIFF_REJECTED" }, answer_texts("old"))
+            assert.same({}, answer_texts("new"), "the new call waits for the user")
+            assert.same({ tab_name }, during.registered, "only the new diff is registered")
+            assert.equal("pending", diff._get_active_diffs()[tab_name].status)
+            assert.same({}, command_line_windows(), "no window shows the command-line window")
+          end
+        )
+      end
+
       for _, lock in ipairs(window_lock.states) do
         describe(
           "in the "

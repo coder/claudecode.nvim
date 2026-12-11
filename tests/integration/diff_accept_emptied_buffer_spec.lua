@@ -105,7 +105,8 @@ describe("the text a diff accepts after the user empties the proposal", function
             ("accepts what :w writes for a buffer emptied with %s, from %s"):format(emptying.name, proposal.name),
             function()
               local expected = neovim_writes(proposal.text, emptying.commands)
-              assert.equal("", expected, "Neovim writes no bytes for an emptied buffer")
+              -- Neovim 0.13 keeps the line of a buffer that held one blank line, and :w writes its line break.
+              assert.is_true(expected == "" or expected == "\n", "Neovim writes no text for an emptied buffer")
               local state = open_diff(layout, proposal.text)
 
               assert.equal(vim.inspect(expected), vim.inspect(edit_and_accept(state, emptying.commands)))
