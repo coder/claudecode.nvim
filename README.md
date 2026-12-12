@@ -43,6 +43,14 @@ When Anthropic released Claude Code, they only supported VS Code and JetBrains. 
     "ClaudeCodeStop",
     "ClaudeCodeOpen",
     "ClaudeCodeClose",
+    "ClaudeCodeCloseAll",
+    "ClaudeCodeNewSession",
+    "ClaudeCodeNextSession",
+    "ClaudeCodePrevSession",
+    "ClaudeCodeSelectSession",
+    "ClaudeCodeListSessions",
+    "ClaudeCodeRenameSession",
+    "ClaudeCodeCloseSession",
     "ClaudeCodeDiffAccept",
     "ClaudeCodeDiffDeny",
     "ClaudeCodeCloseAllDiffs",
@@ -225,6 +233,13 @@ Configure the plugin with the detected path:
 - `:ClaudeCode` - Toggle the Claude Code terminal window
 - `:ClaudeCodeFocus` - Smart focus/toggle Claude terminal
 - `:ClaudeCodeSelectModel` - Select Claude model and open terminal with optional arguments
+- `:ClaudeCodeNewSession [args]` - Start a new Claude session in a new tab inside the Claude window (accepts optional CLI args such as `--resume` or `--model sonnet`)
+- `:ClaudeCodeNextSession` / `:ClaudeCodePrevSession` - Switch to the next / previous Claude session tab
+- `:ClaudeCodeSelectSession <n>` - Switch to Claude session tab `n` (1-based)
+- `:ClaudeCodeListSessions` - Open an interactive picker (`vim.ui.select`) to switch between sessions or create a new one
+- `:ClaudeCodeRenameSession [name]` - Rename the active session tab (prompts when omitted; submitting an empty name resets to automatic naming)
+- `:ClaudeCodeCloseSession [n]` - Close a session tab (defaults to the active session; closes the pane when closing the last session)
+- `:ClaudeCodeCloseAll` - Stop all Claude sessions and close the Claude window
 - `:ClaudeCodeSend` - Send current visual selection to Claude
 - `:ClaudeCodeSendText {text}` - Send text to the open Claude terminal and submit it (`!` to insert without submitting; `native`, `snacks`, `rex` and `ghostty` providers)
 - `:ClaudeCodeAdd <file-path> [start-line] [end-line]` - Add specific file to Claude context with optional line range. Paths with spaces work via `%`/`#` expansion (e.g. `:ClaudeCodeAdd %`) or by escaping the spaces (`:ClaudeCodeAdd my\ notes.md 10 20`)
@@ -243,6 +258,64 @@ terminal.send_to_terminal("draft prompt", { submit = false }) -- insert only
 ```
 
 With the in-editor providers (`native`/`snacks`) this writes directly to the terminal's job channel. The `rex` and `ghostty` providers type the text into Claude's pane. The `external`/`none` providers have no handle on Claude, so there is nothing to write to (a warning is logged).
+
+## Multi-Session Tabs
+
+Run multiple Claude Code CLI sessions as tabs inside the same Claude terminal window (split or float) without opening extra splits. Supported with both the `snacks` and `native` providers (`rex`, `ghostty`, `external`, and `none` are unaffected).
+
+- **Shared pane & clickable tab bar**: When multiple sessions are open (or always with `show_when_single = true`), a `winbar` tab bar lists open sessions (`1: Claude × │ 2: MySession ×   +`). Left-click a tab to switch, left-click `×` or middle-click a tab to close it, and click `+` to open a new session.
+- **`/rename` title sync**: With `use_term_title = true` (default), tab labels automatically follow Claude Code's terminal title (`b:term_title`, e.g. after running `/rename MySession`). Manual renames via `:ClaudeCodeRenameSession` take precedence; submitting an empty name restores automatic naming.
+- **Active-session `@` mention routing**: With `route_mentions_to_active = true` (default), `:ClaudeCodeSend`, `:ClaudeCodeAdd`, and `:ClaudeCodeTreeAdd` route mentions to the active session's connected Claude process (falling back to broadcast when no matching client is found).
+- **Normal-mode navigation**: Set `terminal.tabs.keymaps = true` to add buffer-local Normal-mode `H` / `[b` (previous session) and `L` / `]b` (next session) inside Claude buffers without overriding existing mappings.
+- **Backward-compatible defaults**: `show_when_single`, `keymaps`, and `unlist_buffers` default to `false`, so single-session workflows keep their existing behavior until you open a second session or opt in.
+
+Example configuration with optional session keymaps (`<leader>as` in Normal mode pairs alongside the visual/explorer `<leader>as` mappings):
+
+```lua
+{
+  "coder/claudecode.nvim",
+  dependencies = { "folke/snacks.nvim" },
+  opts = {
+    terminal = {
+      tabs = {
+        enabled = true,
+        show_when_single = true, -- keep the tab bar visible with 1 session
+        keymaps = true, -- Normal-mode H / L / [b / ]b inside Claude buffers
+        unlist_buffers = true, -- keep Claude sessions out of the buffer list
+      },
+    },
+  },
+  keys = {
+    { "<leader>as", "<cmd>ClaudeCodeNewSession<cr>", mode = "n", desc = "New Claude session" },
+    { "<leader>an", "<cmd>ClaudeCodeNextSession<cr>", desc = "Next Claude session" },
+    { "<leader>ap", "<cmd>ClaudeCodePrevSession<cr>", desc = "Prev Claude session" },
+    { "<leader>al", "<cmd>ClaudeCodeListSessions<cr>", desc = "List/pick Claude session" },
+    { "<leader>aR", "<cmd>ClaudeCodeRenameSession<cr>", desc = "Rename Claude session" },
+    { "<leader>ax", "<cmd>ClaudeCodeCloseSession<cr>", desc = "Close Claude session" },
+    { "<leader>aX", "<cmd>ClaudeCodeCloseAll<cr>", desc = "Close all Claude sessions" },
+    { "<leader>a1", "<cmd>ClaudeCodeSelectSession 1<cr>", desc = "Claude session 1" },
+    { "<leader>a2", "<cmd>ClaudeCodeSelectSession 2<cr>", desc = "Claude session 2" },
+  },
+}
+```
+
+### `terminal.tabs` Options
+
+| Option                     | Default | Description                                                                              |
+| -------------------------- | ------- | ---------------------------------------------------------------------------------------- |
+| `enabled`                  | `true`  | Enable multi-session tab support                                                         |
+| `show_winbar`              | `true`  | Render the clickable session tab bar in the Claude window's `winbar`                     |
+| `show_when_single`         | `false` | Show the tab bar even when only a single session is open                                 |
+| `show_close_button`        | `true`  | Show a clickable `×` close button on each tab                                            |
+| `show_new_button`          | `true`  | Show a clickable `+` button on the right to start a new session                          |
+| `show_index`               | `true`  | Prefix each tab label with its 1-based index (`1: ...`)                                  |
+| `max_name_length`          | `18`    | Maximum display width for a tab label before truncating with `…` (minimum `2`)           |
+| `keymaps`                  | `false` | Map Normal-mode `H`, `L`, `[b`, `]b` buffer-locally on Claude buffers to switch tabs     |
+| `unlist_buffers`           | `false` | Set `buflisted = false` on Claude session buffers so they stay out of your bufferline    |
+| `use_term_title`           | `true`  | Sync tab labels with Claude Code's `b:term_title` (such as `/rename` titles)             |
+| `route_mentions_to_active` | `true`  | Route `@` mentions only to the active session's Claude process (with broadcast fallback) |
+
+Highlight groups (all defined with `default = true` so colorschemes or user configs can override them): `ClaudeCodeTabActive`, `ClaudeCodeTabInactive`, `ClaudeCodeTabFill`, `ClaudeCodeTabSeparator`, `ClaudeCodeTabButton`, `ClaudeCodeTabCloseActive`, `ClaudeCodeTabCloseInactive`, and `ClaudeCodeTabExited`.
 
 ## Working with Diffs
 
@@ -372,6 +445,21 @@ For deep technical details, see [ARCHITECTURE.md](./ARCHITECTURE.md).
       -- the terminal, making Cmd+V appear to truncate ([#161]). true | false | "auto"
       -- ("auto", the default, enables it only on affected Neovim versions).
       fix_streamed_paste = "auto",
+
+      -- Multi-session tabs inside the Claude window (snacks/native providers)
+      tabs = {
+        enabled = true,
+        show_winbar = true,
+        show_when_single = false, -- Set true to show the tab bar with a single session
+        show_close_button = true,
+        show_new_button = true,
+        show_index = true,
+        max_name_length = 18,
+        keymaps = false, -- Set true for Normal-mode H/L/[b/]b tab switching in Claude buffers
+        unlist_buffers = false, -- Set true to keep session buffers out of the buffer list
+        use_term_title = true, -- Follow Claude Code's /rename title via b:term_title
+        route_mentions_to_active = true, -- Route @ mentions to the active session's Claude process
+      },
 
       -- Provider-specific options
       provider_opts = {
@@ -1157,7 +1245,7 @@ The plugin runs the CLI through a [terminal provider](./lua/claudecode/terminal/
 - lua/claudecode/server: [./lua/claudecode/server/README.md](./lua/claudecode/server/README.md) - Pure-Lua RFC 6455
   WebSocket and JSON-RPC 2.0 MCP server on `vim.loop` TCP, with auth-token-checked upgrade and a keep-alive ping timer.
 - lua/claudecode/terminal: [./lua/claudecode/terminal/README.md](./lua/claudecode/terminal/README.md) - Terminal
-  providers (native, snacks, rex, ghostty, external, none) and `paste_fix` for Neovim < 0.12.2.
+  providers (native, snacks, rex, ghostty, external, none), multi-session tabs (`tabs.lua`), and `paste_fix` for Neovim < 0.12.2.
 - lua/claudecode/tools: [./lua/claudecode/tools/README.md](./lua/claudecode/tools/README.md) - MCP tool registry: 10 tools
   in `tools/list` plus the hidden `close_tab`. `openDiff` runs in a coroutine and defers its response.
 - plugin: [./plugin/README.md](./plugin/README.md) - Runtime loader: Neovim >= 0.8.0 check, `vim.g.loaded_claudecode`
@@ -1241,22 +1329,25 @@ The plugin runs the CLI through a [terminal provider](./lua/claudecode/terminal/
   files [lua/claudecode/diff.lua:M.open_diff_blocking]. The `saveDocument` tool writes an open buffer to its file
   [lua/claudecode/tools/save_document.lua:handler].
 - Editor state: autocmd groups (`ClaudeCodeShutdown`, `ClaudeCodeSelection`, `ClaudeCodeMCPDiff`,
-  `ClaudeCodeDiffCleanup`, `ClaudeCodeNativeAdopted`, `ClaudeCodeOpenFileNewFiles`, and `snacks_win_<id>`, one per
-  Snacks terminal whose split the plugin re-creates [lua/claudecode/terminal/snacks.lua:register_window_events]),
-  `nvim_buf_attach` change listeners on the buffer of a held selection and on every buffer where a visual selection
-  starts, until the first edit after the selection ends [lua/claudecode/selection.lua:watch_selection_buffer], a
-  `vim.on_key` listener (one namespace) that an edit of the buffer in which you select sets, at the latest until the next
-  key [lua/claudecode/selection.lua:note_visual_edit], `User`
-  events (`ClaudeCodeSendComplete`, `ClaudeCodeDiffOpened`, `ClaudeCodeDiffClosed`), the four global
+  `ClaudeCodeDiffCleanup`, `ClaudeCodeNativeAdopted`, `ClaudeCodeOpenFileNewFiles`, `ClaudeCodeTabHighlights`, and
+  `snacks_win_<id>`, one per Snacks terminal whose split the plugin re-creates
+  [lua/claudecode/terminal/snacks.lua:register_window_events]), `nvim_buf_attach` change listeners on the buffer of a
+  held selection and on every buffer where a visual selection starts, until the first edit after the selection ends
+  [lua/claudecode/selection.lua:watch_selection_buffer], a `vim.on_key` listener (one namespace) that an edit of the
+  buffer in which you select sets, at the latest until the next key [lua/claudecode/selection.lua:note_visual_edit],
+  `User` events (`ClaudeCodeSendComplete`, `ClaudeCodeDiffOpened`, `ClaudeCodeDiffClosed`), the four global
   `ClaudeCodeInlineDiff*` highlight groups for the `"unified"` diff layout
-  [lua/claudecode/diff_inline.lua:setup_highlights], and a wrapped global `vim.paste` when
+  [lua/claudecode/diff_inline.lua:setup_highlights], the eight global `ClaudeCodeTab*` highlight groups for the
+  session tab bar [lua/claudecode/terminal/tabs.lua:define_highlights], and a wrapped global `vim.paste` when
   `terminal.fix_streamed_paste` is `true`, or `"auto"` on Neovim < 0.12.2 or a 0.12.2 prerelease
   [lua/claudecode/terminal/paste_fix.lua:M.apply] [lua/claudecode/terminal/paste_fix.lua:M.install]
   [lua/claudecode/terminal/paste_fix.lua:M.is_affected_version].
 - Lua globals: the server stores deferred `openDiff` response senders in `_G.claude_deferred_responses`
   [lua/claudecode/server/init.lua:M.\_setup_deferred_response]. The diff module calls and clears them
   [lua/claudecode/diff.lua:M.open_diff_blocking]. `_G.claudecode_clients_created` counts connections
-  [lua/claudecode/server/client.lua:M.create_client]. See the [server README](./lua/claudecode/server/README.md).
+  [lua/claudecode/server/client.lua:M.create_client]. `_G.ClaudeCodeTabs` exposes winbar click handlers for session
+  tabs [lua/claudecode/terminal/tabs.lua:register_click_handlers]. See the
+  [server README](./lua/claudecode/server/README.md).
 - Release tooling: `scripts/release-please-runner.js` without `--dry-run` creates GitHub tags, releases, and PRs
   [scripts/release-please-runner.js:main].
 

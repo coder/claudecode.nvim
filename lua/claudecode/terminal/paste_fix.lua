@@ -90,6 +90,16 @@ local function is_managed_terminal(bufnr)
     end
     terminal_mod = mod
   end
+  if type(terminal_mod.get_all_terminal_bufnrs) == "function" then
+    local ok_all, bufs = pcall(terminal_mod.get_all_terminal_bufnrs)
+    if ok_all and type(bufs) == "table" then
+      for _, b in ipairs(bufs) do
+        if b == bufnr then
+          return true
+        end
+      end
+    end
+  end
   local ok, active = pcall(terminal_mod.get_active_terminal_bufnr)
   return ok and active ~= nil and active == bufnr
 end

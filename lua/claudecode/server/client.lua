@@ -528,6 +528,7 @@ function M.get_client_info(client)
     last_ping = client.last_ping,
     last_pong = client.last_pong,
     connected_at = client.connected_at,
+    pid = client.pid,
   }
 end
 
