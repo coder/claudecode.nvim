@@ -111,7 +111,9 @@ function M.resolve(term_cfg, ctx)
   -- 1) Custom provider takes precedence
   local provider = term_cfg.cwd_provider
   local provider_type = type(provider)
-  if provider_type == "function" then
+  local is_callable = provider_type == "function"
+    or (provider_type == "table" and getmetatable(provider) ~= nil and getmetatable(provider).__call ~= nil)
+  if is_callable then
     local ok, res = pcall(provider, ctx)
     if ok then
       local p = normalize_dir(res)

@@ -54,7 +54,7 @@ describe("the terminal working directory", function()
     terminal.close()
     vim.fn.termopen = real_termopen
     vim.env.HOME, vim.env.CLAUDECODE_CWD_SPEC_BASE = saved.home, saved.base
-    terminal.defaults.cwd, terminal.defaults.cwd_provider = nil, nil
+    terminal.defaults.cwd, terminal.defaults.cwd_provider, terminal.defaults.git_repo_cwd = nil, nil, false
     terminal.setup({ provider = "native" }, nil)
     vim.cmd("silent! tabonly!")
     vim.cmd("silent! only!")
@@ -251,6 +251,45 @@ describe("the terminal working directory", function()
           end,
         })
       )
+    end)
+
+    it("falls back to the static cwd when the cwd_provider returns a missing folder", function()
+      local from_static = folder("static")
+
+      assert.are.equal(
+        from_static,
+        started_in({
+          cwd = from_static,
+          cwd_provider = function()
+            return root .. "/no-such-folder"
+          end,
+        })
+      )
+    end)
+
+    it("falls back to the git root when cwd_provider and static cwd name no folder", function()
+      local repo = folder("repo")
+      local sub = folder("repo/sub")
+      vim.fn.mkdir(repo .. "/.git", "p")
+
+      assert.are.equal(
+        repo,
+        started_in_folder(sub, {
+          cwd = root .. "/missing-static",
+          git_repo_cwd = true,
+          cwd_provider = function()
+            return root .. "/missing-provider"
+          end,
+        })
+      )
+    end)
+
+    it("leaves cwd unset when cwd_provider names no folder and no fallback applies", function()
+      assert.is_nil(started_in({
+        cwd_provider = function()
+          return root .. "/no-such-folder"
+        end,
+      }))
     end)
   end)
 end)
