@@ -44,9 +44,9 @@ cd "$home/work"
 # Neovim runs in neither Rex nor Ghostty, as the model assumes: provider "auto" would otherwise open a real pane.
 code=0
 env -u REX_SESSION -u REX_BLOCK -u TERM_PROGRAM \
-  XDG_CONFIG_HOME=$home/config XDG_DATA_HOME=$home/data XDG_STATE_HOME=$home/state XDG_CACHE_HOME=$home/cache \
-  CLAUDE_CONFIG_DIR=$home/claude REPLAY_LIB=$here/lib.lua REPLAY_REPO=$repo REPLAY_SNACKS=$snacks_rtp \
-  REPLAY_FILE=$here/$replay timeout 60 "$nvim" --headless -u NONE -i NONE \
+  XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" XDG_STATE_HOME="$home/state" XDG_CACHE_HOME="$home/cache" \
+  CLAUDE_CONFIG_DIR="$home/claude" REPLAY_LIB="$here/lib.lua" REPLAY_REPO="$repo" REPLAY_SNACKS="$snacks_rtp" \
+  REPLAY_FILE="$here/$replay" timeout 60 "$nvim" --headless -u NONE -i NONE \
   --cmd 'lua for _, dir in ipairs({ os.getenv("REPLAY_SNACKS"), os.getenv("REPLAY_REPO") }) do if dir ~= "" then vim.o.runtimepath = (dir:gsub("[\\,]", "\\%0")) .. "," .. vim.o.runtimepath end end' \
   -c 'lua local ok, err = pcall(dofile, os.getenv("REPLAY_FILE")); if not ok then io.stderr:write(tostring(err) .. "\n") end; if not ok or not vim.g.replay_after_startup then vim.cmd("cquit 2") end' 2>&1 || code=$?
 if [[ $code -eq 124 ]]; then
