@@ -117,6 +117,34 @@ describe("the git root of a folder whose name holds unusual characters", functio
       end)
     end
 
+    -- A start folder that is a link names the repository of the folder it points into, as git answers, not the
+    -- repository of the folder that holds the link: the walk follows the physical path.
+    for _, case in ipairs({ { name = "a link", suffix = "" }, { name = "a link before ..", suffix = "/.." } }) do
+      it("follows " .. case.name .. " to the repository of its target, when git cannot run", function()
+        local outer = repo_in("links", "outer", function(path)
+          vim.fn.mkdir(path .. "/.git", "p")
+        end)
+        local inner = repo_in("links", "inner", function(path)
+          vim.fn.mkdir(path .. "/.git", "p")
+        end)
+        local link = outer .. "/sub/lnk"
+        vim.fn.mkdir(inner .. "/deep", "p")
+        vim.fn.system({ "ln", "-s", inner .. "/deep", link })
+        assert.equals(0, vim.v.shell_error, "ln -s")
+
+        local start = link .. case.suffix
+        local found = without_git(function()
+          return cwd.git_root(start)
+        end)
+
+        -- The link sits in outer, and its target is inner: the answer is inner, as git answers for the same start.
+        assert.equals(realpath(inner), found and realpath(found))
+        if vim.fn.executable("git") == 1 then
+          assert.equals(realpath(cwd.git_root(start)), found and realpath(found), "same answer as git")
+        end
+      end)
+    end
+
     -- A folder above the test folders can hold a repository, for example a TMPDIR inside a checkout.
     local make_non_repo_test = repository_above(vim.fn.fnamemodify(vim.fn.tempname(), ":h")) and pending or it
     make_non_repo_test("finds no repository for a folder that has none, whatever its name", function()
