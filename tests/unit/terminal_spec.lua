@@ -534,6 +534,16 @@ describe("claudecode.terminal (wrapper for Snacks.nvim)", function()
       mock_rex_provider.setup:was_called(1)
     end)
 
+    it("checks a pane provider once, so a later failed check does not close its pane", function()
+      available(mock_rex_provider)
+      assert.are.equal("rex", opened_by())
+      unavailable(mock_rex_provider) -- e.g. a direnv hook took rex off PATH
+      terminal_wrapper.open()
+      mock_rex_provider.open:was_called(2)
+      mock_rex_provider.is_available:was_not_called()
+      mock_snacks_provider.open:was_not_called()
+    end)
+
     it("picks ghostty when rex is not available", function()
       available(mock_ghostty_provider)
       assert.are.equal("ghostty", opened_by())

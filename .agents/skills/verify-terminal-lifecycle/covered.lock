@@ -11,9 +11,9 @@ site lua/claudecode/init.lua: terminal.open({}, cmd_args) @ function M._create_c
 site lua/claudecode/init.lua: terminal.simple_toggle() @ function M._ensure_terminal_visible_if_connected()
 site lua/claudecode/init.lua: terminal.simple_toggle({}, cmd_args) @ function M._create_commands()
 == lua/claudecode/terminal.lua
-file lua/claudecode/terminal.lua 2e131f0572100116
+file lua/claudecode/terminal.lua 214c2c381785b73b
 block load_provider          6054d44a8928401c
-block get_provider           28ef7e4ebf754335
+block get_provider           34a77e8a8b7851a1
 block ensure_visible         14c1de4d02f650ed
 block term_open              6e952d7deb8ce28e
 block term_close             7dd2149a13205124
@@ -37,7 +37,9 @@ site lua/claudecode/terminal.lua: local provider = get_provider() @ function M.h
 site lua/claudecode/terminal.lua: local provider = get_provider() @ function M.send_to_terminal(text, opts)
 site lua/claudecode/terminal.lua: local provider = get_provider() @ local function ensure_terminal_visible_no_focus(opts_override, cmd_args)
 site lua/claudecode/terminal.lua: local snacks_provider = load_provider("snacks") @ local function get_provider()
+site lua/claudecode/terminal.lua: local snacks_provider = load_provider("snacks") @ local function get_provider()
 site lua/claudecode/terminal.lua: return get_provider().get_active_bufnr() @ function M.get_active_terminal_bufnr()
+site lua/claudecode/terminal.lua: return load_provider(name) @ local function get_provider()
 == lua/claudecode/terminal/native.lua
 file lua/claudecode/terminal/native.lua 995977c0926f038f
 block is_last_window         ca717305ec122468

@@ -363,7 +363,11 @@ function M.new(backend)
     if new_handle == nil then
       os.remove(env_file)
       vim.notify(
-        string.format("ClaudeCode: could not open a %s pane: %s", backend.name, tostring(err)),
+        string.format(
+          'ClaudeCode: could not open a %s pane: %s. Set terminal.provider = "snacks" or "native" to run Claude in Neovim instead.',
+          backend.name,
+          tostring(err)
+        ),
         vim.log.levels.ERROR
       )
       return
