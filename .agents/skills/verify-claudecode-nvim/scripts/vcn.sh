@@ -272,12 +272,12 @@ cmd_keys() {
   local literal=0 steps='[]' arg
   (($# > 0)) || die "keys needs at least one key or text"
   for arg in "$@"; do
-    if ((! literal)) && [[ $arg == -l ]]; then
+    if ((!literal)) && [[ $arg == -l ]]; then
       literal=1
       continue
     fi
     [[ -n $arg ]] || die "keys got an empty argument"
-    if ((! literal)) && [[ $arg =~ $KEY_RE || $arg =~ $MOD_CHAR_RE ]]; then
+    if ((!literal)) && [[ $arg =~ $KEY_RE || $arg =~ $MOD_CHAR_RE ]]; then
       steps=$("$JQ_BIN" -c --arg k "$arg" '. + [{sendKeys: [$k]}]' <<<"$steps")
     else
       steps=$("$JQ_BIN" -c --arg t "$arg" '. + [{type: $t}]' <<<"$steps")
