@@ -181,7 +181,7 @@ describe("Config module", function()
       assert.is_string(model.name)
       values[index] = model.value
     end
-    -- Opus stays first: it is the entry vim.ui.select highlights in :ClaudeCodeSelectModel.
+    -- Opus stays first: picker UIs for :ClaudeCodeSelectModel preselect the first entry.
     assert.are.same({
       "opus",
       "opus[1m]",

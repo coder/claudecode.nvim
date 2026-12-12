@@ -58,7 +58,8 @@ return {
     { "<leader>ad", "<cmd>ClaudeCodeDiffDeny<cr>", desc = "Deny diff" },
   },
 
-  -- Development configuration - `focus_after_send` is active; other options show their defaults, commented out
+  -- Development configuration - `focus_after_send` is active; the other options show their defaults, commented out,
+  -- except the "Development overrides" block at the end
   ---@type PartialClaudeCodeConfig
   opts = {
     -- Server Configuration
@@ -98,6 +99,9 @@ return {
     --   show_native_term_exit_tip = true,         -- Show exit tip for native terminal
     --   auto_close = true,                        -- Auto-close terminal after command completion
     --   snacks_win_opts = {},                     -- Opts to pass to `Snacks.terminal.open()`
+    --   provider_opts = {
+    --     external_terminal_cmd = nil,            -- Required by provider = "external", e.g. "alacritty -e %s"
+    --   },
     -- },
 
     -- Development overrides (uncomment as needed)
