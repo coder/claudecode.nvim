@@ -6,6 +6,8 @@ describe("claudecode.terminal (wrapper for Snacks.nvim)", function()
   local mock_claudecode_config_module
   local mock_snacks_provider
   local mock_native_provider
+  local mock_rex_provider
+  local mock_ghostty_provider
   local last_created_mock_term_instance
   local create_mock_terminal_instance
 
@@ -301,6 +303,28 @@ describe("claudecode.terminal (wrapper for Snacks.nvim)", function()
     }
     package.loaded["claudecode.terminal.native"] = mock_native_provider
 
+    -- The pane providers read the terminal's environment, which the mock vim lacks: neither is available unless a
+    -- test says so.
+    local function mock_pane_provider()
+      return {
+        setup = spy.new(function() end),
+        open = spy.new(function() end),
+        close = spy.new(function() end),
+        simple_toggle = spy.new(function() end),
+        focus_toggle = spy.new(function() end),
+        get_active_bufnr = spy.new(function()
+          return nil
+        end),
+        is_available = spy.new(function()
+          return false
+        end),
+      }
+    end
+    mock_rex_provider = mock_pane_provider()
+    package.loaded["claudecode.terminal.rex"] = mock_rex_provider
+    mock_ghostty_provider = mock_pane_provider()
+    package.loaded["claudecode.terminal.ghostty"] = mock_ghostty_provider
+
     mock_snacks_terminal = {
       open = spy.new(create_mock_terminal_instance),
       toggle = spy.new(function(cmd, opts)
@@ -370,6 +394,8 @@ describe("claudecode.terminal (wrapper for Snacks.nvim)", function()
     package.loaded["claudecode.terminal"] = nil
     package.loaded["claudecode.terminal.snacks"] = nil
     package.loaded["claudecode.terminal.native"] = nil
+    package.loaded["claudecode.terminal.rex"] = nil
+    package.loaded["claudecode.terminal.ghostty"] = nil
     package.loaded["claudecode.server.init"] = nil
     package.loaded["snacks"] = nil
     package.loaded["claudecode.config"] = nil
@@ -467,6 +493,70 @@ describe("claudecode.terminal (wrapper for Snacks.nvim)", function()
         "claudecode.terminal.setup expects a table or nil for user_term_config",
         vim.log.levels.WARN
       )
+    end)
+  end)
+
+  describe("provider 'auto'", function()
+    local function available(provider)
+      provider.is_available = spy.new(function()
+        return true
+      end)
+    end
+    local function unavailable(provider)
+      provider.is_available = spy.new(function()
+        return false
+      end)
+    end
+
+    ---Sets up "auto", opens Claude, and returns the provider that opened it.
+    local function opened_by()
+      terminal_wrapper.setup({ provider = "auto" })
+      terminal_wrapper.open()
+      local opened = {}
+      for name, provider in pairs({
+        rex = mock_rex_provider,
+        ghostty = mock_ghostty_provider,
+        snacks = mock_snacks_provider,
+        native = mock_native_provider,
+      }) do
+        if #provider.open.calls > 0 then
+          table.insert(opened, name)
+        end
+      end
+      assert.are.equal(1, #opened, "expected one provider to open Claude")
+      return opened[1]
+    end
+
+    it("picks rex first", function()
+      available(mock_rex_provider)
+      available(mock_ghostty_provider)
+      assert.are.equal("rex", opened_by())
+      mock_rex_provider.setup:was_called(1)
+    end)
+
+    it("checks a pane provider once, so a later failed check does not close its pane", function()
+      available(mock_rex_provider)
+      assert.are.equal("rex", opened_by())
+      unavailable(mock_rex_provider) -- e.g. a direnv hook took rex off PATH
+      terminal_wrapper.open()
+      mock_rex_provider.open:was_called(2)
+      mock_rex_provider.is_available:was_not_called()
+      mock_snacks_provider.open:was_not_called()
+    end)
+
+    it("picks ghostty when rex is not available", function()
+      available(mock_ghostty_provider)
+      assert.are.equal("ghostty", opened_by())
+    end)
+
+    it("picks snacks when neither pane provider is available", function()
+      assert.are.equal("snacks", opened_by())
+    end)
+
+    it("falls back to native without a warning", function()
+      unavailable(mock_snacks_provider)
+      assert.are.equal("native", opened_by())
+      vim.notify:was_not_called()
     end)
   end)
 

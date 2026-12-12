@@ -11,9 +11,9 @@ site lua/claudecode/init.lua: terminal.open({}, cmd_args) @ function M._create_c
 site lua/claudecode/init.lua: terminal.simple_toggle() @ function M._ensure_terminal_visible_if_connected()
 site lua/claudecode/init.lua: terminal.simple_toggle({}, cmd_args) @ function M._create_commands()
 == lua/claudecode/terminal.lua
-file lua/claudecode/terminal.lua 813ad564d1b9c6ce
+file lua/claudecode/terminal.lua 214c2c381785b73b
 block load_provider          6054d44a8928401c
-block get_provider           20ecfb50e2cd016c
+block get_provider           34a77e8a8b7851a1
 block ensure_visible         14c1de4d02f650ed
 block term_open              6e952d7deb8ce28e
 block term_close             7dd2149a13205124
@@ -25,6 +25,7 @@ site lua/claudecode/terminal.lua: get_provider().focus_toggle(cmd_string, claude
 site lua/claudecode/terminal.lua: get_provider().open(cmd_string, claude_env_table, effective_config) @ function M.open(opts_override, cmd_args)
 site lua/claudecode/terminal.lua: get_provider().setup(defaults) @ function M.setup(user_term_config, p_terminal_cmd, p_env)
 site lua/claudecode/terminal.lua: get_provider().simple_toggle(cmd_string, claude_env_table, effective_config) @ function M.simple_toggle(opts_override, cmd_args)
+site lua/claudecode/terminal.lua: local candidate = load_provider(name) @ local function get_provider()
 site lua/claudecode/terminal.lua: local external_provider = load_provider("external") @ local function get_provider()
 site lua/claudecode/terminal.lua: local function get_provider() @ local function get_provider()
 site lua/claudecode/terminal.lua: local function load_provider(provider_name) @ local function load_provider(provider_name)
@@ -38,6 +39,7 @@ site lua/claudecode/terminal.lua: local provider = get_provider() @ local functi
 site lua/claudecode/terminal.lua: local snacks_provider = load_provider("snacks") @ local function get_provider()
 site lua/claudecode/terminal.lua: local snacks_provider = load_provider("snacks") @ local function get_provider()
 site lua/claudecode/terminal.lua: return get_provider().get_active_bufnr() @ function M.get_active_terminal_bufnr()
+site lua/claudecode/terminal.lua: return load_provider(name) @ local function get_provider()
 == lua/claudecode/terminal/native.lua
 file lua/claudecode/terminal/native.lua 995977c0926f038f
 block is_last_window         ca717305ec122468

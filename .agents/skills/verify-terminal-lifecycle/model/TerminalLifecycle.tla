@@ -119,8 +119,10 @@ SetW(w) ==
 
 Flag(w, f) == [w EXCEPT !.bad = @ \cup {f}]
 
-(* terminal.lua get_provider. "snacks" and "auto" both fall back to native  *)
-(* when snacks.lua reports Snacks unavailable ("snacks" also warns).        *)
+(* terminal.lua get_provider. "auto" tries rex and ghostty first: the model *)
+(* covers a Neovim that runs in neither (see Scope and bounds in SKILL.md). *)
+(* "snacks" and "auto" both fall back to native when snacks.lua reports     *)
+(* Snacks unavailable ("snacks" also warns).                                *)
 SnacksUp == IF SnacksAvailabilityCached THEN seen ELSE loadable
 Prov == IF cfg.provider = "native" \/ ~SnacksUp THEN "native" ELSE "snacks"
 

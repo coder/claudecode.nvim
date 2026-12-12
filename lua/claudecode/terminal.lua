@@ -34,6 +34,8 @@ M.defaults = defaults
 local providers = {}
 -- The pane providers (rex, ghostty) that were configured but are not available, so the fallback is reported once.
 local warned_unavailable = {}
+-- Whether each pane provider (rex, ghostty) is available, as "auto" first found it.
+local auto_pane_available = {}
 
 ---Loads a terminal provider module
 ---@param provider_name string The name of the provider to load
@@ -133,7 +135,18 @@ local function get_provider()
     end
     -- Fall through to native provider
   elseif defaults.provider == "auto" then
-    -- Try snacks first, then fallback to native silently
+    -- Rex, then Ghostty, then snacks, silently. Native is always available, so "auto" never picks external or none.
+    -- A pane provider is checked once per module load, as snacks.lua checks Snacks: its check reads the environment and
+    -- PATH, which a direnv hook can change mid-session, and a switch away from it would close the running pane.
+    for _, name in ipairs({ "rex", "ghostty" }) do
+      if auto_pane_available[name] == nil then
+        local candidate = load_provider(name)
+        auto_pane_available[name] = candidate ~= nil and candidate.is_available()
+      end
+      if auto_pane_available[name] then
+        return load_provider(name)
+      end
+    end
     local snacks_provider = load_provider("snacks")
     if snacks_provider and snacks_provider.is_available() then
       return snacks_provider
