@@ -627,7 +627,7 @@ from.
 
 ## Floating Window Configuration
 
-The `snacks_win_opts` configuration allows you to create floating Claude Code terminals with custom positioning, sizing, and key bindings. Here are several practical examples:
+The `snacks_win_opts` configuration allows you to create floating Claude Code terminals with custom positioning, sizing, and key bindings. It applies to the snacks provider only: when Neovim runs in Rex, or in Ghostty on macOS, the default `provider = "auto"` opens a pane of that terminal instead, so set `provider = "snacks"` as the first example does. Here are several practical examples:
 
 ### Basic Floating Window with Ctrl+, Toggle
 
@@ -642,6 +642,7 @@ return {
     },
     opts = {
       terminal = {
+        provider = "snacks", -- "auto" opens a Rex or Ghostty pane when Neovim runs in one
         ---@module "snacks"
         ---@type snacks.win.Config|{}
         snacks_win_opts = {
@@ -849,7 +850,7 @@ Neovim closes the pane, as it ends the native terminal's Claude.
 - **`ghostty`** needs Neovim to run in Ghostty on macOS (`TERM_PROGRAM=ghostty`) and drives Ghostty through its
   AppleScript dictionary (`macos-applescript`, on by default). It finds Neovim's split by its tty. Ghostty cannot take a
   split off screen, so hiding zooms Neovim's split over Claude's (also when you zoom with Ghostty's own key, the plugin
-  sees it, from the splits' widths). Inside tmux, zellij, screen or a nested Neovim it falls back to `native`. The first use may show the macOS prompt that lets your terminal control Ghostty: allow it. Ghostty cannot start a command with an apostrophe (`'`)
+  sees it, from the splits' widths). Inside tmux, zellij, screen or a nested Neovim it is not available (see the fallback below). The first use may show the macOS prompt that lets your terminal control Ghostty: allow it. Ghostty cannot start a command with an apostrophe (`'`)
   in an argument, so such a `terminal_cmd` is refused with an error. Ghostty on Linux has no scripting interface yet.
 
 The pane starts from the terminal's own environment, not Neovim's. The plugin runs the `claude` that Neovim finds on
