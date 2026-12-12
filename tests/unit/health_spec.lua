@@ -194,4 +194,41 @@ describe("health", function()
 
     expect(has_report("error", "snacks.nvim is not installed")).to_be_true()
   end)
+
+  describe("with provider 'auto'", function()
+    local function pane_provider(available)
+      return {
+        is_available = function()
+          return available
+        end,
+      }
+    end
+
+    after_each(function()
+      package.loaded["claudecode.terminal.rex"] = nil
+      package.loaded["claudecode.terminal.ghostty"] = nil
+    end)
+
+    it("names the pane provider that auto picks, rex before ghostty", function()
+      fake_state.config.terminal = { provider = "auto" }
+      package.loaded["claudecode.terminal.rex"] = pane_provider(true)
+      package.loaded["claudecode.terminal.ghostty"] = pane_provider(true)
+
+      health.check()
+
+      expect(has_report("ok", "Terminal provider 'auto': Claude opens in a rex pane")).to_be_true()
+      expect(has_report("ok", "ghostty")).to_be_false()
+    end)
+
+    it("reports snacks or native when no pane provider is available", function()
+      fake_state.config.terminal = { provider = "auto" }
+      package.loaded["claudecode.terminal.rex"] = pane_provider(false)
+      package.loaded["claudecode.terminal.ghostty"] = pane_provider(false)
+
+      health.check()
+
+      expect(has_report("ok", "pane beside Neovim")).to_be_false()
+      expect(has_report("ok", "Terminal provider 'auto': snacks")).to_be_true()
+    end)
+  end)
 end)

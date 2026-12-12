@@ -355,7 +355,7 @@ For deep technical details, see [ARCHITECTURE.md](./ARCHITECTURE.md).
       -- Optional: shrink (or widen) the terminal while a diff is open. Defaults to
       -- split_width_percentage when unset, preserving today's behavior.
       diff_split_width_percentage = nil, -- e.g. 0.20 to give diffs more room
-      provider = "auto", -- "auto", "snacks", "native", "rex", "ghostty", "external", "none", or custom provider table
+      provider = "auto", -- "auto" (rex > ghostty > snacks > native), "snacks", "native", "rex", "ghostty", "external", "none", or custom provider table
       auto_close = true,
       -- Auto-enter terminal mode when the plugin opens or focuses the Claude terminal
       -- (e.g. :ClaudeCodeFocus). With the snacks provider it also enters terminal mode
@@ -819,7 +819,10 @@ Notes:
 ### Rex and Ghostty pane providers
 
 When Neovim runs in [Rex](https://www.superlogical.com/rex) or in [Ghostty](https://ghostty.org) on macOS, Claude Code
-can run in a native pane of that terminal, beside Neovim's pane, instead of in a Neovim terminal buffer:
+runs in a native pane of that terminal, beside Neovim's pane, instead of in a Neovim terminal buffer. The default
+`provider = "auto"` picks the first one available of `rex`, `ghostty`, `snacks` and `native`, so it uses that pane
+without any setting. Set `provider = "snacks"` or `"native"` to keep Claude in a Neovim terminal buffer instead, or name
+the pane provider to get a warning when it is not available:
 
 ```lua
 {
@@ -852,7 +855,7 @@ Neovim closes the pane, as it ends the native terminal's Claude.
 The pane starts from the terminal's own environment, not Neovim's. The plugin runs the `claude` that Neovim finds on
 its `PATH`, and passes Neovim's `PATH` and `CLAUDE_CONFIG_DIR` along with the IDE variables (`CLAUDE_CODE_SSE_PORT` and the rest) and
 your `env` option. Set any other variable Claude needs from Neovim's environment through `env`. It hands these over in a file only you can read, which a shell loads and deletes before it starts Claude, so
-no value shows up in another user's `ps`. When Neovim does not run in that terminal, the provider falls back to `native` with one warning. Because Claude
+no value shows up in another user's `ps`. When Neovim does not run in that terminal, a provider set by name falls back to `native` with one warning, and `auto` moves on to `snacks` or `native` without one. Because Claude
 draws in a real terminal pane, the quirks of Neovim's built-in terminal (rewrapping on resize, cursor position after a
 toggle, terminal-mode keys) do not apply.
 

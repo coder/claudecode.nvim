@@ -41,8 +41,10 @@ cd "$home/work"
 # lib.finish quits with 0 or 1. A replay that raises, or that returns without calling lib.after_startup (which sets
 # vim.g.replay_after_startup and runs its body later, from the main loop), gets `cquit 2`, a setup error. One that hangs is
 # stopped by timeout (124), which is a setup error too.
+# Neovim runs in neither Rex nor Ghostty, as the model assumes: provider "auto" would otherwise open a real pane.
 code=0
-XDG_CONFIG_HOME=$home/config XDG_DATA_HOME=$home/data XDG_STATE_HOME=$home/state XDG_CACHE_HOME=$home/cache \
+env -u REX_SESSION -u REX_BLOCK -u TERM_PROGRAM \
+  XDG_CONFIG_HOME=$home/config XDG_DATA_HOME=$home/data XDG_STATE_HOME=$home/state XDG_CACHE_HOME=$home/cache \
   CLAUDE_CONFIG_DIR=$home/claude REPLAY_LIB=$here/lib.lua REPLAY_REPO=$repo REPLAY_SNACKS=$snacks_rtp \
   REPLAY_FILE=$here/$replay timeout 60 "$nvim" --headless -u NONE -i NONE \
   --cmd 'lua for _, dir in ipairs({ os.getenv("REPLAY_SNACKS"), os.getenv("REPLAY_REPO") }) do if dir ~= "" then vim.o.runtimepath = (dir:gsub("[\\,]", "\\%0")) .. "," .. vim.o.runtimepath end end' \

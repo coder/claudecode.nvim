@@ -133,10 +133,12 @@ local function get_provider()
     end
     -- Fall through to native provider
   elseif defaults.provider == "auto" then
-    -- Try snacks first, then fallback to native silently
-    local snacks_provider = load_provider("snacks")
-    if snacks_provider and snacks_provider.is_available() then
-      return snacks_provider
+    -- Rex, then Ghostty, then snacks, silently. Native is always available, so "auto" never picks external or none.
+    for _, name in ipairs({ "rex", "ghostty", "snacks" }) do
+      local candidate = load_provider(name)
+      if candidate and candidate.is_available() then
+        return candidate
+      end
     end
     -- Fall through to native provider
   elseif defaults.provider == "snacks" then
