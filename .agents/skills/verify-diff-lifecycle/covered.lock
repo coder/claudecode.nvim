@@ -130,7 +130,7 @@ site lua/claudecode/diff_inline.lua: if diff_data.resolution_callback then @ fun
 site lua/claudecode/diff_inline.lua: if diff_data.resolution_callback then @ function M.resolve_inline_as_saved(tab_name, diff_data)
 site lua/claudecode/diff_inline.lua: resolution_callback = resolution_callback, @ function M.setup_inline_diff(params, resolution_callback, config)
 == lua/claudecode/health.lua
-file lua/claudecode/health.lua a5e9588a973330ce
+file lua/claudecode/health.lua 3a5aedf16628b3b0
 == lua/claudecode/init.lua
 file lua/claudecode/init.lua e23305226780f84d
 block user_close_all         10e024fd8ada1c16
@@ -172,7 +172,7 @@ file lua/claudecode/server/tcp.lua 610f324845bca7b5
 == lua/claudecode/server/utils.lua
 file lua/claudecode/server/utils.lua 2915ae87b48f04ca
 == lua/claudecode/terminal.lua
-file lua/claudecode/terminal.lua 813ad564d1b9c6ce
+file lua/claudecode/terminal.lua 214c2c381785b73b
 == lua/claudecode/terminal/external.lua
 file lua/claudecode/terminal/external.lua 067b672c0fbb601d
 == lua/claudecode/terminal/ghostty.lua
@@ -184,7 +184,7 @@ file lua/claudecode/terminal/none.lua b00f2118deba82f9
 == lua/claudecode/terminal/owned.lua
 file lua/claudecode/terminal/owned.lua a7a29f9f0cbde8eb
 == lua/claudecode/terminal/pane.lua
-file lua/claudecode/terminal/pane.lua 5182ee7d11673545
+file lua/claudecode/terminal/pane.lua e0fe8b34094e5f7c
 == lua/claudecode/terminal/paste_fix.lua
 file lua/claudecode/terminal/paste_fix.lua a6b8220a9665763f
 == lua/claudecode/terminal/rex.lua
