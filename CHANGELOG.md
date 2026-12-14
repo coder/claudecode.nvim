@@ -2,6 +2,46 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
+### Added
+
+- Rex and Ghostty terminal providers that run Claude Code in a native pane beside Neovim, outside Neovim's `:terminal`, with hide/show, re-adoption after a plugin reload, and `send_to_terminal`/`:ClaudeCodeSendText` support. `rex` runs in a Rex block split; `ghostty` drives Ghostty on macOS over AppleScript. ([#616](https://github.com/coder/claudecode.nvim/pull/616), @ThomasK33)
+- `terminal.provider = "auto"` now prefers a Rex or Ghostty pane when Neovim runs in one, before falling back to snacks then native. `:checkhealth claudecode` reports which provider `auto` picks. ([#619](https://github.com/coder/claudecode.nvim/pull/619), @ThomasK33)
+- The Claude terminal buffer now sets `filetype=claudecode` (native and snacks providers), so you can target it with autocmds. ([#202](https://github.com/coder/claudecode.nvim/pull/202), @ehaynes99)
+- Ctrl-Z in the Claude terminal now suspends Neovim instead of suspending Claude Code; a `FileType claudecode` handler can remap it. ([#448](https://github.com/coder/claudecode.nvim/pull/448), @ThomasK33)
+- Fable (`fable`, `fable[1m]`) added to the model picker. ([#618](https://github.com/coder/claudecode.nvim/pull/618), @ThomasK33)
+
+### Fixed
+
+- Security: `external_terminal_cmd` no longer lets a working-directory name be re-parsed as extra arguments; the cwd is passed to the terminal as a single argument, and unsafe templates (e.g. `sh -c 'cd %s && ...'`) are refused with an error. ([#607](https://github.com/coder/claudecode.nvim/pull/607), @ThomasK33)
+- Security: paths from terminal buffer names or git output are no longer passed through `vim.fn.expand`, so backticks can no longer run shell commands; only leading `~`, `$VAR` and `${VAR}` are expanded. ([#610](https://github.com/coder/claudecode.nvim/pull/610), @ThomasK33)
+- Security: `openFile`/`openDiff` now open a path with a line break as one file and reject paths containing `\n`, `\r` or NUL with `-32602`, closing an Ex-command injection vector. ([#608](https://github.com/coder/claudecode.nvim/pull/608), @ThomasK33)
+- `:ClaudeCodeAdd %` now works for buffers whose path contains spaces. ([#304](https://github.com/coder/claudecode.nvim/pull/304), @joshmedeski)
+- At-mentions are now sent as absolute paths, matching the VS Code extension and fixing wrong-file resolution when the Claude CLI's cwd differs from Neovim's. ([#460](https://github.com/coder/claudecode.nvim/pull/460), @ThomasK33)
+- Queued @mentions are now delivered once, in order, or reported with an error; mentions sent while Claude is starting are no longer silently dropped. ([#454](https://github.com/coder/claudecode.nvim/pull/454), [#480](https://github.com/coder/claudecode.nvim/pull/480), [#541](https://github.com/coder/claudecode.nvim/pull/541), @ThomasK33)
+- Terminal cwd folders with `$`, `\`, `[`, `{`, spaces or other special characters are now used as written, and git repositories in such folders are found correctly. ([#569](https://github.com/coder/claudecode.nvim/pull/569), [#561](https://github.com/coder/claudecode.nvim/pull/561), @ThomasK33)
+- WebSocket server: dead clients are dropped promptly, a live Claude is never timed out on a keepalive gap, and sockets are cleaned up reliably on disconnect, stop and protocol errors. ([#455](https://github.com/coder/claudecode.nvim/pull/455), [#467](https://github.com/coder/claudecode.nvim/pull/467), [#479](https://github.com/coder/claudecode.nvim/pull/479), [#488](https://github.com/coder/claudecode.nvim/pull/488), [#499](https://github.com/coder/claudecode.nvim/pull/499), @ThomasK33)
+- `tools/call` and `close_tab` now answer malformed requests with `-32602` instead of failing. ([#497](https://github.com/coder/claudecode.nvim/pull/497), [#500](https://github.com/coder/claudecode.nvim/pull/500), @ThomasK33)
+- Terminal lifecycle: keep exactly one live Claude, never close or error on the wrong window (including `E444` on the last window), and re-find a running Claude after a plugin reload. ([#451](https://github.com/coder/claudecode.nvim/pull/451), [#464](https://github.com/coder/claudecode.nvim/pull/464), [#446](https://github.com/coder/claudecode.nvim/pull/446), [#527](https://github.com/coder/claudecode.nvim/pull/527), [#544](https://github.com/coder/claudecode.nvim/pull/544), @ThomasK33)
+- `getCurrentSelection` now answers from the live editor (selection or cursor) when selection tracking is off or nothing is tracked, and from the previous window when the Claude terminal is current. ([#457](https://github.com/coder/claudecode.nvim/pull/457), [#463](https://github.com/coder/claudecode.nvim/pull/463), @ThomasK33)
+- Numerous selection-tracking fixes: end a held selection when its text, cursor, or file changes, and report the cursor correctly after operators and plugin edits. ([#452](https://github.com/coder/claudecode.nvim/pull/452), [#471](https://github.com/coder/claudecode.nvim/pull/471), [#481](https://github.com/coder/claudecode.nvim/pull/481), [#493](https://github.com/coder/claudecode.nvim/pull/493), [#524](https://github.com/coder/claudecode.nvim/pull/524), [#540](https://github.com/coder/claudecode.nvim/pull/540), [#562](https://github.com/coder/claudecode.nvim/pull/562), @ThomasK33)
+- Diffs: keep the proposal in Normal mode when opening in a new tab, reject cleanly on `:q`/`:wq`/`:qa`, leave no leftovers, preserve CRLF line endings, keep every trailing blank line in an accepted diff, accept a proposal without a final line break, and answer every open `openDiff` call when Neovim exits. ([#473](https://github.com/coder/claudecode.nvim/pull/473), [#469](https://github.com/coder/claudecode.nvim/pull/469), [#483](https://github.com/coder/claudecode.nvim/pull/483), [#535](https://github.com/coder/claudecode.nvim/pull/535), [#542](https://github.com/coder/claudecode.nvim/pull/542), [#577](https://github.com/coder/claudecode.nvim/pull/577), [#558](https://github.com/coder/claudecode.nvim/pull/558), [#491](https://github.com/coder/claudecode.nvim/pull/491), [#494](https://github.com/coder/claudecode.nvim/pull/494), @ThomasK33)
+- New-tab diffs: keep the proposal buffer where it belongs, hide a floating Claude terminal only in the diff's own tab, and clean up the terminal's `BufEnter`/`BufLeave` handlers. ([#447](https://github.com/coder/claudecode.nvim/pull/447), [#504](https://github.com/coder/claudecode.nvim/pull/504), [#478](https://github.com/coder/claudecode.nvim/pull/478), [#598](https://github.com/coder/claudecode.nvim/pull/598), [#485](https://github.com/coder/claudecode.nvim/pull/485), @ThomasK33)
+- The unified diff layout now runs on Neovim 0.8.0. ([#564](https://github.com/coder/claudecode.nvim/pull/564), [#572](https://github.com/coder/claudecode.nvim/pull/572), @ThomasK33)
+- Lock file: report failed removals, clean up on a token mismatch, and treat an unreadable lock file as existing. ([#459](https://github.com/coder/claudecode.nvim/pull/459), [#557](https://github.com/coder/claudecode.nvim/pull/557), @ThomasK33)
+- `:write` failures in a proposal buffer now report only the Vim error. ([#453](https://github.com/coder/claudecode.nvim/pull/453), @ThomasK33)
+- Rex provider now works with Rex 1.0, which no longer sets `REX_SESSION`. ([#622](https://github.com/coder/claudecode.nvim/pull/622), @ThomasK33)
+
+### Changed
+
+- Snacks Claude terminals now use `filetype=claudecode` instead of snacks.nvim's `snacks_terminal`. See Breaking Changes. ([#202](https://github.com/coder/claudecode.nvim/pull/202), @ehaynes99)
+- `queue_timeout` no longer bounds @mention delivery; the wait is bounded by `connection_timeout`. The option is still accepted for config compatibility. ([#454](https://github.com/coder/claudecode.nvim/pull/454), @ThomasK33)
+
+### Removed
+
+- `lockfile.update()` removed (it was unused and never produced a valid lock file). ([#459](https://github.com/coder/claudecode.nvim/pull/459), @ThomasK33)
+
 ## [0.4.0] - 2026-11-09
 
 ### Added
