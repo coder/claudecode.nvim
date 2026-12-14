@@ -7,15 +7,6 @@ local pane = require("claudecode.terminal.pane")
 ---@type ClaudeCodePaneBackend
 local backend = { name = "rex" }
 
----Neovim's own block and session. Rex sets both in every terminal it starts.
-local function location()
-  local session, block = vim.env.REX_SESSION, vim.env.REX_BLOCK
-  if session == nil or session == "" or block == nil or block == "" then
-    return nil, nil
-  end
-  return session, block
-end
-
 ---The label marks the block as the one this Neovim started, so that a reloaded plugin finds it again.
 local function label()
   return "claudecode:" .. tostring(vim.fn.getpid())
@@ -30,6 +21,36 @@ local function rex(args, input)
   return pane.run(argv, input)
 end
 
+---The session of each Neovim block, as Rex reported it. A block stays in its session, as REX_SESSION stayed set.
+---@type table<string, string>
+local sessions = {}
+
+---Neovim's own session and block. Rex sets REX_BLOCK in every terminal it starts. Rex 1.0 no longer sets REX_SESSION
+---(issue #620), so the session then comes from `rex block inspect`. When Rex cannot say, the block ID stands in, which
+---Rex 1.0 accepts wherever a session goes.
+---@return string? session nil when Neovim does not run in Rex
+---@return string? block
+local function location()
+  local block = vim.env.REX_BLOCK
+  if block == nil or block == "" then
+    return nil, nil
+  end
+  local session = vim.env.REX_SESSION
+  if session ~= nil and session ~= "" then
+    return session, block
+  end
+  if sessions[block] == nil then
+    local code, stdout = rex({ "block", "inspect", block, "--json" })
+    local ok, result = pcall(vim.json.decode, code == 0 and stdout or "")
+    if ok and type(result) == "table" and type(result.session_id) == "string" and result.session_id ~= "" then
+      sessions[block] = result.session_id
+    else
+      return block, block
+    end
+  end
+  return sessions[block], block
+end
+
 ---@param method string
 ---@param params table
 ---@return boolean
@@ -38,15 +59,16 @@ local function api_call(method, params)
   return rex({ "api", "call", "-s", session, method, vim.json.encode(params) }) == 0
 end
 
+---Asks Rex nothing: every terminal call checks this, and REX_BLOCK says that Neovim runs in Rex.
 function backend.available()
-  local session = location()
-  return session ~= nil and vim.fn.executable("rex") == 1
+  local block = vim.env.REX_BLOCK
+  return block ~= nil and block ~= "" and vim.fn.executable("rex") == 1
 end
 
 function backend.spawn(argv, opts)
   local session, anchor = location()
   if session == nil then
-    return nil, "REX_SESSION and REX_BLOCK are not set: Neovim does not run in Rex"
+    return nil, "REX_BLOCK is not set: Neovim does not run in Rex"
   end
   local ratio = math.min(99, math.max(1, math.floor(opts.width * 100 + 0.5)))
   local args = {

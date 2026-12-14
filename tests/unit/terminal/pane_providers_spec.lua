@@ -239,14 +239,22 @@ describe("multiplexer pane providers", function()
     -- The fake Rex server: one block per label, with its placement, and the block zoomed in their window.
     local blocks
     local zoomed
+    -- The session that `rex block inspect` gives for Neovim's block, or nil when the lookup fails.
+    local session_lookup
 
     before_each(function()
-      blocks, zoomed = {}, nil
+      blocks, zoomed, session_lookup = {}, nil, "session:looked-up"
       responder = function(argv, input)
         local command = argv[3]
         if command == "split" then
           blocks["block:claude"] = "placed"
           return 0, '{"anchor_id":"block:nvim","block_ids":["block:claude"],"split_ids":["split:1"],"revision":2}'
+        elseif command == "block" and argv[4] == "inspect" and argv[5] ~= "-s" then
+          -- The session lookup for Neovim's own block, which names no session.
+          if session_lookup == nil then
+            return 1, "", "no server"
+          end
+          return 0, '{"session_id":"' .. session_lookup .. '","block":{"block_id":"' .. argv[5] .. '"}}'
         elseif command == "block" and argv[4] == "inspect" then
           local placement = blocks[argv[7]]
           if placement == nil then
@@ -283,6 +291,63 @@ describe("multiplexer pane providers", function()
       assert.is_true(rex.is_available())
       vim.env.REX_BLOCK = nil
       assert.is_false(rex.is_available())
+    end)
+
+    describe("without REX_SESSION, as Rex 1.0 starts a terminal (#620)", function()
+      before_each(function()
+        vim.env.REX_SESSION = nil
+      end)
+
+      ---The session lookups: `rex block inspect` of Neovim's block, without -s.
+      local function lookups()
+        local found = {}
+        for _, run in ipairs(runs) do
+          if run.argv[3] == "block" and run.argv[4] == "inspect" and run.argv[5] == "block:nvim" then
+            found[#found + 1] = run
+          end
+        end
+        return found
+      end
+
+      it("is available from REX_BLOCK alone, without asking Rex", function()
+        assert.is_true(rex.is_available())
+        assert.are.equal(0, #runs)
+        vim.env.REX_BLOCK = ""
+        assert.is_false(rex.is_available())
+      end)
+
+      it("asks Rex once for the session of Neovim's block and uses it for every command", function()
+        rex.open("claude", {}, config, true)
+        rex.simple_toggle("claude", {}, config)
+        rex.simple_toggle("claude", {}, config)
+        assert.is_true(rex.send_text("hello", true))
+
+        local lookup = lookups()
+        assert.are.equal(1, #lookup)
+        assert.are.equal("rex --autostart=false block inspect block:nvim --json", joined(lookup[1]))
+        local split = runs_with("split")[1]
+        assert.is_true(has_arg(split, "session:looked-up"))
+        assert.is_true(has_arg(split, "block:nvim"))
+        for _, run in ipairs(runs) do
+          if has_arg(run, "-s") then
+            assert.is_true(has_arg(run, "session:looked-up"), joined(run))
+          end
+        end
+      end)
+
+      it("names Neovim's block as the session while Rex cannot say, and keeps the session once Rex does", function()
+        session_lookup = nil
+        rex.open("claude", {}, config, true)
+        assert.are.same({ "-s", "block:nvim", "-b", "block:nvim" }, { unpack(runs_with("split")[1].argv, 4, 7) })
+
+        session_lookup = "session:looked-up"
+        assert.is_true(rex.send_text("hello", true))
+        assert.is_true(has_arg(runs_with("send")[1], "session:looked-up"))
+        local asked = #lookups()
+        assert.is_true(rex.send_text("again", true))
+        assert.are.equal(asked, #lookups())
+        assert.is_true(has_arg(runs_with("send")[2], "session:looked-up"))
+      end)
     end)
 
     it("splits Neovim's block with the placement and runs Neovim's claude with the env from a file", function()
