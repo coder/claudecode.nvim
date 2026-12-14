@@ -210,6 +210,79 @@ local function report_unwritten(component, file_path)
   end
 end
 
+---Resolve the WebSocket client ID belonging to the currently active Claude session tab,
+---when `terminal.tabs.route_mentions_to_active` is enabled and a client's reported PID
+---matches (or descends from) the active terminal buffer's job PID.
+---@return string|nil client_id
+local function resolve_active_client_id()
+  if not M.state.server then
+    return nil
+  end
+  local tabs_cfg = M.state.config and M.state.config.terminal and M.state.config.terminal.tabs
+  if type(tabs_cfg) == "table" and tabs_cfg.route_mentions_to_active == false then
+    return nil
+  end
+  local term_ok, terminal = pcall(require, "claudecode.terminal")
+  if not term_ok or not terminal or type(terminal.get_active_terminal_bufnr) ~= "function" then
+    return nil
+  end
+  local active_bufnr = terminal.get_active_terminal_bufnr()
+  if not (active_bufnr and vim.api and vim.api.nvim_buf_is_valid and vim.api.nvim_buf_is_valid(active_bufnr)) then
+    return nil
+  end
+  local chan = (vim.b and vim.b[active_bufnr] and vim.b[active_bufnr].terminal_job_id) or nil
+  if (not chan or chan == 0) and vim.bo and vim.bo[active_bufnr] then
+    chan = vim.bo[active_bufnr].channel
+  end
+  if not chan or chan == 0 or not (vim.fn and vim.fn.jobpid) then
+    return nil
+  end
+  local ok_pid, job_pid = pcall(vim.fn.jobpid, chan)
+  if not ok_pid or type(job_pid) ~= "number" or job_pid <= 0 then
+    return nil
+  end
+
+  local status_ok, status = pcall(M.state.server.get_status)
+  if not status_ok or type(status) ~= "table" or type(status.clients) ~= "table" then
+    return nil
+  end
+
+  local owned = require("claudecode.terminal.owned")
+  local best_id = nil
+  local best_connected_at = -1
+  for _, info in ipairs(status.clients) do
+    if
+      info.state == "connected"
+      and info.handshake_complete == true
+      and type(info.pid) == "number"
+      and owned.pid_is_descendant(info.pid, job_pid)
+    then
+      local connected_at = type(info.connected_at) == "number" and info.connected_at or 0
+      if connected_at >= best_connected_at then
+        best_connected_at = connected_at
+        best_id = info.id
+      end
+    end
+  end
+  return best_id
+end
+
+---Send an `at_mentioned` notification to the active session's client when resolved,
+---falling back to broadcasting to all connected clients.
+---@param server table
+---@param params table
+---@param on_written fun(written: integer)|nil
+---@return boolean dispatched
+local function dispatch_at_mention(server, params, on_written)
+  local target_id = resolve_active_client_id()
+  if target_id and type(server.send_to_client_id) == "function" then
+    if server.send_to_client_id(target_id, "at_mentioned", params, on_written) then
+      return true
+    end
+  end
+  return server.broadcast("at_mentioned", params, on_written)
+end
+
 ---Send the oldest queued mention to Claude, then schedule the next one.
 local function flush_mention_queue()
   local queue = mention_queue()
@@ -233,7 +306,7 @@ local function flush_mention_queue()
 
   local mention = queue[1]
   local params = { filePath = mention.file_path, lineStart = mention.start_line, lineEnd = mention.end_line }
-  if not server.broadcast("at_mentioned", params, report_unwritten("queue", mention.file_path)) then
+  if not dispatch_at_mention(server, params, report_unwritten("queue", mention.file_path)) then
     -- No connected client took the frame, as Claude went away since this flush was scheduled. The mention waits for
     -- Claude's next handshake, or for its deadline. One that passed while a ready client took the queue leaves now.
     logger.debug("queue", "No connected client took queued @ mention: " .. mention.file_path)
@@ -688,7 +761,17 @@ function M._create_commands()
 
   vim.api.nvim_create_user_command("ClaudeCodeStatus", function()
     if M.state.server and M.state.port then
-      logger.info("command", "Claude Code integration is running on port " .. tostring(M.state.port))
+      local msg = "Claude Code integration is running on port " .. tostring(M.state.port)
+      local term_ok, terminal = pcall(require, "claudecode.terminal")
+      if term_ok and terminal and type(terminal.list_sessions) == "function" then
+        local sessions = terminal.list_sessions()
+        if #sessions > 0 then
+          local active = terminal.get_active_session and terminal.get_active_session() or nil
+          local active_desc = active and string.format(", active: #%d %s", active.index, active.name) or ""
+          msg = msg .. string.format(" (%d session%s%s)", #sessions, #sessions == 1 and "" or "s", active_desc)
+        end
+      end
+      logger.info("command", msg)
     else
       logger.info("command", "Claude Code integration is not running")
     end
@@ -1183,6 +1266,97 @@ function M._create_commands()
       desc = "Stop the Claude Code session and close its terminal",
     })
 
+    vim.api.nvim_create_user_command("ClaudeCodeCloseAll", function()
+      terminal.close_all()
+    end, {
+      desc = "Stop all Claude Code sessions and close the Claude window",
+    })
+
+    vim.api.nvim_create_user_command("ClaudeCodeNewSession", function(opts)
+      local current_mode = vim.fn.mode()
+      if current_mode == "v" or current_mode == "V" or current_mode == "\22" then
+        vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "n", false)
+      end
+      local cmd_args = opts.args and opts.args ~= "" and opts.args or nil
+      terminal.new_session({}, cmd_args)
+    end, {
+      nargs = "*",
+      desc = "Start a new Claude Code session in a new tab inside the Claude window",
+    })
+
+    vim.api.nvim_create_user_command("ClaudeCodeNextSession", function()
+      terminal.next_session({ preserve_mode = true })
+    end, {
+      desc = "Switch to the next Claude Code session tab",
+    })
+
+    vim.api.nvim_create_user_command("ClaudeCodePrevSession", function()
+      terminal.prev_session({ preserve_mode = true })
+    end, {
+      desc = "Switch to the previous Claude Code session tab",
+    })
+
+    vim.api.nvim_create_user_command("ClaudeCodeSelectSession", function(opts)
+      local idx = tonumber(opts.args)
+      if not idx or idx < 1 or math.floor(idx) ~= idx then
+        logger.warn(
+          "command",
+          "ClaudeCodeSelectSession: expected a positive session number, got: " .. tostring(opts.args)
+        )
+        return
+      end
+      terminal.select_session(idx)
+    end, {
+      nargs = 1,
+      desc = "Switch to a Claude Code session tab by its 1-based index",
+    })
+
+    vim.api.nvim_create_user_command("ClaudeCodeListSessions", function()
+      terminal.pick_session()
+    end, {
+      desc = "Open an interactive picker to switch between or create Claude Code sessions",
+    })
+
+    vim.api.nvim_create_user_command("ClaudeCodeRenameSession", function(opts)
+      if opts.args and opts.args ~= "" then
+        terminal.rename_session(opts.args)
+        return
+      end
+      local active = terminal.get_active_session and terminal.get_active_session() or nil
+      if not active then
+        logger.warn("command", "No active Claude Code session to rename.")
+        return
+      end
+      vim.ui.input({ prompt = "Rename Claude session: ", default = active.name or "" }, function(input)
+        if input == nil then
+          return
+        end
+        terminal.rename_session(input)
+      end)
+    end, {
+      nargs = "?",
+      desc = "Rename the active Claude Code session tab",
+    })
+
+    vim.api.nvim_create_user_command("ClaudeCodeCloseSession", function(opts)
+      if opts.args and opts.args ~= "" then
+        local idx = tonumber(opts.args)
+        if not idx or idx < 1 or math.floor(idx) ~= idx then
+          logger.warn(
+            "command",
+            "ClaudeCodeCloseSession: expected a positive session number, got: " .. tostring(opts.args)
+          )
+          return
+        end
+        terminal.close_session(idx)
+      else
+        terminal.close_session(nil)
+      end
+    end, {
+      nargs = "?",
+      desc = "Close a Claude Code session tab (defaults to active session)",
+    })
+
     vim.api.nvim_create_user_command("ClaudeCodeSendText", function(opts)
       local text = opts.args
       if not text or text == "" then
@@ -1296,7 +1470,17 @@ M.open_with_model = function(additional_args)
 
     local model_arg = "--model " .. choice.value
     local final_args = additional_args and (model_arg .. " " .. additional_args) or model_arg
-    vim.cmd("ClaudeCode " .. final_args)
+    local term_ok, terminal = pcall(require, "claudecode.terminal")
+    if
+      term_ok
+      and terminal
+      and type(terminal.get_active_terminal_bufnr) == "function"
+      and terminal.get_active_terminal_bufnr() ~= nil
+    then
+      vim.cmd("ClaudeCodeNewSession " .. final_args)
+    else
+      vim.cmd("ClaudeCode " .. final_args)
+    end
   end)
 end
 
@@ -1382,8 +1566,7 @@ function M._broadcast_at_mention(file_path, start_line, end_line)
   local immediate = (M.state.config and M.state.config.disable_broadcast_debouncing)
     or (package.loaded["busted"] and not (M.state.config and M.state.config.enable_broadcast_debouncing_in_tests))
   if immediate and #mention_queue() == 0 and (ms_until_a_client_is_ready() or 0) == 0 then
-    local broadcast_success =
-      M.state.server.broadcast("at_mentioned", params, report_unwritten("command", formatted_path))
+    local broadcast_success = dispatch_at_mention(M.state.server, params, report_unwritten("command", formatted_path))
     if broadcast_success then
       return true, nil, sent
     else

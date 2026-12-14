@@ -1213,6 +1213,13 @@ function M.is_claude_terminal_buffer(bufnr)
     return true
   end
   if terminal then
+    if type(terminal.get_all_terminal_bufnrs) == "function" then
+      for _, term_bufnr in ipairs(terminal.get_all_terminal_bufnrs()) do
+        if bufnr == term_bufnr then
+          return true
+        end
+      end
+    end
     local claude_term_bufnr = terminal.get_active_terminal_bufnr()
     if claude_term_bufnr and bufnr == claude_term_bufnr then
       return true

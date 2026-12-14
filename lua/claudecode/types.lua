@@ -72,6 +72,31 @@
 ---@field end_line number? End line, 0-indexed for Claude, or nil
 ---@field context string? Internal logging tag (e.g. "ClaudeCodeSend"); best-effort, may change
 
+-- Terminal session tab bar configuration
+---@class ClaudeCodeTerminalTabsConfig
+---@field enabled boolean Enable multi-session tabs
+---@field show_winbar boolean Render session tab bar in the Claude window winbar
+---@field show_when_single boolean Show the winbar even when only one session is open
+---@field show_close_button boolean Show clickable close button on each tab
+---@field show_new_button boolean Show clickable '+' new-session button
+---@field show_index boolean Prefix tabs with 1-based index matching <leader>a1..9
+---@field max_name_length number Maximum display width of a session tab name
+---@field keymaps boolean Register Normal-mode buffer-local H/L and [b/]b tab navigation keys
+---@field unlist_buffers boolean Create Claude session buffers with buflisted=false
+---@field use_term_title boolean Sync tab name with Claude Code terminal title (e.g. /rename)
+---@field route_mentions_to_active boolean Route @mentions only to the active session's client when matched by PID
+
+-- Snapshot describing one open Claude terminal session tab
+---@class ClaudeCodeSessionInfo
+---@field index integer 1-based tab position
+---@field id integer Stable monotonic session ID
+---@field bufnr integer Neovim terminal buffer number
+---@field name string Display name (custom or derived)
+---@field active boolean Whether this session is currently active
+---@field alive boolean Whether the underlying terminal job is still running
+---@field created_at integer Unix timestamp when the session started
+---@field cmd_args string|nil Original CLI arguments passed to Claude
+
 -- Terminal provider interface
 ---@class ClaudeCodeTerminalProvider
 ---@field setup fun(config: ClaudeCodeTerminalConfig)
@@ -85,6 +110,18 @@
 ---@field ensure_visible? function
 ---@field send_text? fun(text: string, submit: boolean): boolean Type text into a Claude that runs outside Neovim (`text` has "\n" line breaks only); `send_to_terminal` uses it instead of the buffer's channel
 ---@field hide_float? fun(tab: number?): boolean Hide the terminal when it is a visible float, so that it does not cover a diff; with `tab`, only a float in that tab. True when it hid one
+---@field new_session? fun(cmd_string: string, env_table: table, effective_config: ClaudeCodeTerminalConfig, opts: table?): ClaudeCodeSessionInfo?
+---@field list_sessions? fun(): ClaudeCodeSessionInfo[]
+---@field get_all_bufnrs? fun(): number[]
+---@field get_active_session? fun(): ClaudeCodeSessionInfo?
+---@field switch_session? fun(index: integer, effective_config: ClaudeCodeTerminalConfig, opts: table?): boolean
+---@field switch_session_by_id? fun(id: integer, effective_config: ClaudeCodeTerminalConfig, opts: table?): boolean
+---@field next_session? fun(effective_config: ClaudeCodeTerminalConfig, opts: table?): boolean
+---@field prev_session? fun(effective_config: ClaudeCodeTerminalConfig, opts: table?): boolean
+---@field close_session? fun(index: integer?): boolean
+---@field close_session_by_id? fun(id: integer): boolean
+---@field close_all? fun()
+---@field rename_session? fun(index: integer?, new_name: string?): boolean
 ---@field _get_terminal_for_test fun(): table?
 
 -- Terminal configuration
@@ -104,6 +141,7 @@
 ---@field git_repo_cwd boolean|nil      -- use git root of current file/cwd as working directory
 ---@field cwd_provider? ClaudeCodeCwdProvider -- custom function to compute working directory
 ---@field fix_streamed_paste boolean|"auto"|nil -- work around Neovim <0.12.2 terminal paste fragmentation (#161); "auto" (default) enables only on affected versions
+---@field tabs? ClaudeCodeTerminalTabsConfig -- multi-session tab bar and navigation options
 
 -- Port range configuration
 ---@class ClaudeCodePortRange

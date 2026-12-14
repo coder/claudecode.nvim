@@ -1,24 +1,38 @@
----Snacks.nvim terminal provider for Claude Code.
+---Snacks.nvim terminal provider for Claude Code with multi-session tab support.
 ---@module 'claudecode.terminal.snacks'
 
 local M = {}
 
 local snacks_available, Snacks = pcall(require, "snacks")
 local owned = require("claudecode.terminal.owned")
-local pane = require("claudecode.terminal.pane")
+local pane_provider = require("claudecode.terminal.pane")
+local tabs = require("claudecode.terminal.tabs")
 local utils = require("claudecode.utils")
-local terminal = nil
--- True while Snacks.terminal.open runs in M.open. `terminal` is set only after it returns.
+
+---@class SnacksSession
+---@field id integer
+---@field buf integer
+---@field name string
+---@field custom_name boolean
+---@field cmd_args string|nil
+---@field auto_close boolean
+---@field job_started_at integer|nil
+---@field created_at integer
+---@field closing boolean|nil
+
+---@type table|nil Single shared Snacks.win / Snacks.terminal pane hosting the active session
+local pane = nil
+---@type SnacksSession[]
+local sessions = {}
+---@type integer|nil
+local active_idx = nil
+local next_session_id = 1
+-- True while spawning a session (Snacks.terminal.open or termopen) so re-entrant autocmds do not double-spawn.
 local starting = false
+---@type table|nil
+local stored_config = nil
 
--- Set on each terminal buffer this provider starts. Unlike `terminal`, a buffer variable survives a reload of this
--- module, so the next module instance can find the terminal again.
 local OWNED_MARK = owned.SNACKS_MARK
-
--- Written on each terminal buffer this provider starts: whether it started with auto_close, its window options (as
--- plain data: position, size, border and so on), and the window of its float's backdrop (another Snacks float can have
--- a backdrop at the same z-index, so the id decides). A buffer variable survives a reload of this module, like the
--- mark, so the next module instance knows them without the Snacks instance.
 local AUTO_CLOSE_VAR = "claudecode_snacks_auto_close"
 local WINDOW_VAR = "claudecode_snacks_window"
 local BACKDROP_VAR = "claudecode_snacks_backdrop"
@@ -28,43 +42,96 @@ local function is_available()
   return snacks_available and Snacks and Snacks.terminal ~= nil
 end
 
----Setup event handlers for terminal instance
----@param term_instance table The Snacks terminal instance
----@param config table Configuration options
-local function setup_terminal_events(term_instance, config)
-  local logger = require("claudecode.logger")
+local function active_session()
+  if active_idx and sessions[active_idx] then
+    return sessions[active_idx]
+  end
+  if #sessions > 0 then
+    active_idx = math.min(active_idx or 1, #sessions)
+    return sessions[active_idx]
+  end
+  active_idx = nil
+  return nil
+end
 
-  -- A terminal opened while this one was closing is the tracked one now, so keep tracking it.
-  local function forget()
-    if terminal == term_instance then
-      terminal = nil
+local function is_session_buf(buf)
+  for _, sess in ipairs(sessions) do
+    if sess.buf == buf then
+      return true
     end
   end
+  return false
+end
 
-  -- Handle command completion/exit - only if auto_close is enabled
-  if config.auto_close then
-    term_instance:on("TermClose", function()
-      -- The native provider's direct stop of this Claude (owned.stop_other) clears the mark first, so the exit that it
-      -- causes is no error.
-      local stopped_elsewhere = term_instance:buf_valid() and not vim.b[term_instance.buf][OWNED_MARK]
-      if vim.v.event.status ~= 0 and not term_instance._cc.closing and not stopped_elsewhere then
-        logger.error("terminal", "Claude exited with code " .. vim.v.event.status .. ".\nCheck for any errors.")
-      end
-
-      -- Clean up
-      forget()
-      vim.schedule(function()
-        term_instance:close({ buf = true })
-        vim.cmd.checktime()
-      end)
-    end, { buf = true })
+local function find_session_index_by_buf(buf)
+  for i, sess in ipairs(sessions) do
+    if sess.buf == buf then
+      return i
+    end
   end
+  return nil
+end
 
-  -- Handle buffer deletion
-  term_instance:on("BufWipeout", function()
-    logger.debug("terminal", "Terminal buffer wiped")
-    forget()
-  end, { buf = true })
+local function find_session_index_by_id(id)
+  for i, sess in ipairs(sessions) do
+    if sess.id == id then
+      return i
+    end
+  end
+  return nil
+end
+
+local function effective_cfg(config)
+  return config or (pane and pane._cc and pane._cc.config) or stored_config or {}
+end
+
+local function session_to_info(sess, idx)
+  local alive = sess.buf ~= nil and vim.api.nvim_buf_is_valid(sess.buf) and not owned.job_ended(sess.buf)
+  return {
+    index = idx,
+    id = sess.id,
+    bufnr = sess.buf,
+    name = tabs.resolve_session_name(sess, effective_cfg()),
+    active = idx == active_idx,
+    alive = alive,
+    created_at = sess.created_at,
+    cmd_args = sess.cmd_args,
+  }
+end
+
+local function apply_pane_winbar(config)
+  local cfg = effective_cfg(config)
+  local should_show = tabs.should_show_winbar(#sessions, cfg)
+  local owned_before = pane and pane._cc and pane._cc.winbar_owned == true
+  if not should_show and not owned_before then
+    return
+  end
+  local expr = should_show and tabs.WINBAR_EXPR or ""
+  if pane and pane._cc then
+    pane._cc.winbar_owned = should_show
+  end
+  if pane and type(pane.opts) == "table" then
+    pane.opts.wo = pane.opts.wo or {}
+    pane.opts.wo.winbar = expr
+  end
+  if pane and pane.win and vim.api.nvim_win_is_valid(pane.win) then
+    tabs.apply_winbar(pane.win, should_show and #sessions or 0, cfg)
+  end
+end
+
+local function safe_delete_non_last_buf(buf)
+  if not (buf and vim.api.nvim_buf_is_valid(buf)) then
+    return
+  end
+  local had_cc = pane and pane._cc ~= nil
+  local prev_ignore = had_cc and pane._cc.ignore_close or nil
+  if had_cc then
+    pane._cc.ignore_close = true
+  end
+  pcall(vim.api.nvim_buf_delete, buf, { force = true })
+  if had_cc then
+    pane._cc.ignore_close = prev_ignore
+  end
 end
 
 ---A copy of a table without the values that a buffer variable cannot hold (functions), so that it can be stored.
@@ -85,7 +152,7 @@ local function plain(value)
   return copy
 end
 
----Builds Snacks terminal options with focus control
+---Builds Snacks terminal options with focus control.
 ---@param config ClaudeCodeTerminalConfig Terminal configuration
 ---@param env_table table Environment variables to set for the terminal process
 ---@param focus boolean|nil Whether to focus the terminal when opened (defaults to true)
@@ -93,10 +160,37 @@ end
 local function build_opts(config, env_table, focus)
   focus = utils.normalize_focus(focus)
   local auto_insert = config.auto_insert ~= false
-  -- Snacks enters every window it opens (#423).
   local enter = nil
   if not focus then
     enter = false
+  end
+  local base_bo = { filetype = "claudecode" }
+  if config.tabs and config.tabs.enabled ~= false and config.tabs.unlist_buffers == true then
+    base_bo.buflisted = false
+  end
+  local base_win = {
+    position = config.split_side,
+    width = config.split_width_percentage,
+    height = 0,
+    relative = "editor",
+    enter = enter,
+    bo = base_bo,
+    keys = {
+      claude_new_line = {
+        "<S-CR>",
+        function()
+          vim.api.nvim_feedkeys("\\", "t", true)
+          vim.defer_fn(function()
+            vim.api.nvim_feedkeys("\r", "t", true)
+          end, 10)
+        end,
+        mode = "t",
+        desc = "New line",
+      },
+    },
+  }
+  if tabs.should_show_winbar(math.max(1, #sessions), config) then
+    base_win.wo = { winbar = tabs.WINBAR_EXPR }
   end
   return {
     env = env_table,
@@ -104,49 +198,9 @@ local function build_opts(config, env_table, focus)
     start_insert = focus and auto_insert,
     auto_insert = auto_insert,
     auto_close = false,
-    win = vim.tbl_deep_extend("force", {
-      position = config.split_side,
-      width = config.split_width_percentage,
-      height = 0,
-      relative = "editor",
-      enter = enter,
-      -- Default, not a lock. Snacks' terminal style would set "snacks_terminal", and Snacks re-applies `bo` each time
-      -- it re-creates a floating window, so the filetype goes through the options, not a write after open.
-      -- `snacks_win_opts.bo.filetype` wins.
-      bo = { filetype = "claudecode" },
-      keys = {
-        claude_new_line = {
-          "<S-CR>",
-          function()
-            vim.api.nvim_feedkeys("\\", "t", true)
-            vim.defer_fn(function()
-              vim.api.nvim_feedkeys("\r", "t", true)
-            end, 10)
-          end,
-          mode = "t",
-          desc = "New line",
-        },
-      },
-    } --[[@as snacks.win.Config]], config.snacks_win_opts or {}),
+    win = vim.tbl_deep_extend("force", base_win --[[@as snacks.win.Config]], config.snacks_win_opts or {}),
   } --[[@as snacks.terminal.Opts]]
 end
-
--- ---------------------------------------------------------------------------
--- Climbing-cursor workaround (#240 split / #183 float).
---
--- Snacks hides a terminal by CLOSING its window (nvim_win_close) and re-shows it
--- by recreating the window in open_win(). That recreate leaves Claude's terminal
--- cursor anchor one row off; Claude (Ink) re-renders relative to the cursor on
--- the focus-in event Neovim sends when the window is shown, so the prompt climbs
--- one row per toggle. Neither a pty resize nor the focus event alone causes it --
--- it is the destroy+recreate of the window. To avoid disturbing the anchor we
--- manage hide/show ourselves:
---   * floating window -> nvim_win_set_config({hide=true/false}) keeps the window
---     (and its grid/cursor) alive. Requires nvim-0.10 (the `hide` win-config field).
---   * split window -> cannot be config-hidden, so close on hide and recreate with
---     a plain vsplit + nvim_win_set_buf on show, exactly like the native provider
---     (which does not drift). Buffer-local state (the <S-CR> map) survives.
--- ---------------------------------------------------------------------------
 
 local function win_get_config(win)
   if not (win and vim.api.nvim_win_is_valid(win)) then
@@ -159,8 +213,6 @@ local function win_get_config(win)
   return nil
 end
 
--- A real split window reports relative == "" regardless of the opts Snacks was
--- given; a float reports "editor"/"win"/"cursor".
 local function win_is_floating(win)
   local cfg = win_get_config(win)
   return cfg ~= nil and cfg.relative ~= nil and cfg.relative ~= ""
@@ -175,9 +227,6 @@ local function supports_config_hide()
   return vim.fn ~= nil and vim.fn.has ~= nil and vim.fn.has("nvim-0.10") == 1
 end
 
--- Resolve a Snacks width/height value to an absolute cell count: a fraction in
--- (0,1) scales `total`; a value >= 1 is taken as absolute; otherwise fall back
--- to `default_frac` of `total`.
 local function resolve_split_size(val, total, default_frac)
   if type(val) == "number" and val > 0 then
     if val < 1 then
@@ -190,7 +239,8 @@ end
 
 local function start_insert_if_terminal(term)
   if
-    term.buf
+    term
+    and term.buf
     and vim.api.nvim_buf_is_valid(term.buf)
     and vim.api.nvim_buf_get_option(term.buf, "buftype") == "terminal"
     and term.win
@@ -202,17 +252,14 @@ local function start_insert_if_terminal(term)
   end
 end
 
--- Enter insert mode unless the user opted out via terminal.auto_insert = false
--- (issue #232). When disabled, re-focusing the terminal window keeps Normal mode
--- and preserves the scroll position instead of jumping to the prompt.
 local function maybe_start_insert(term, config)
   if not config or config.auto_insert ~= false then
     start_insert_if_terminal(term)
   end
 end
 
--- Visible == a live window that shows our buffer and is not config-hidden.
-local function cc_is_visible(term)
+---Visible == a live window that is not config-hidden and shows our active buffer or any tracked session buffer.
+local function is_pane_visible(term)
   local win = term and term.win
   if not (win and vim.api.nvim_win_is_valid(win)) then
     return false
@@ -220,9 +267,8 @@ local function cc_is_visible(term)
   if win_is_config_hidden(win) then
     return false
   end
-  -- Match Snacks' own valid() / the native provider: a window showing some other
-  -- buffer is not "our" terminal being visible.
-  return vim.api.nvim_win_get_buf(win) == term.buf
+  local shown = vim.api.nvim_win_get_buf(win)
+  return shown == term.buf or is_session_buf(shown)
 end
 
 local function set_backdrop_hidden(term, hidden)
@@ -231,27 +277,20 @@ local function set_backdrop_hidden(term, hidden)
   end
 end
 
----Writes the backdrop window of a float to the buffer variable that an adoption after a reload reads, or clears the
----variable when the float has none. Snacks makes a new backdrop each time it re-creates a float, so this runs after
----each start and each re-creation.
----@param term table Snacks terminal instance
 local function remember_backdrop(term)
-  if not (term.buf and vim.api.nvim_buf_is_valid(term.buf)) then
+  if not (term and term.buf and vim.api.nvim_buf_is_valid(term.buf)) then
     return
   end
   local backdrop = term.backdrop
-  vim.b[term.buf][BACKDROP_VAR] = backdrop and backdrop.win or nil
+  local val = backdrop and backdrop.win or nil
+  vim.b[term.buf][BACKDROP_VAR] = val
+  for _, sess in ipairs(sessions) do
+    if sess.buf and vim.api.nvim_buf_is_valid(sess.buf) then
+      vim.b[sess.buf][BACKDROP_VAR] = val
+    end
+  end
 end
 
----Registers what Snacks' Win:show registers when it opens a window: the instance's events that do not belong to one
----window (the resize of the backdrop and of the window), and the BufWinEnter handler that moves a file that you open in the
----terminal's window to another window (`fixbuf`). A wrapper starts without a Win:show, and cc_show re-creates a split
----without one (a float goes through Win:show, which registers them), so nothing else registers them, and an `:edit` in the
----re-created window would replace Claude's buffer. The WinClosed event is bound to the id of one window, and an instance
----that `snacks` started never has it for a window that cc_show re-created, so the wrapper registers none: Snacks' handler
----would move the cursor to the previous window (`wincmd p`) when the window closes, where main leaves it to Neovim. Win:show
----clears the augroup first, so a later Snacks show does not double them.
----@param term table Snacks terminal instance
 local function register_window_events(term)
   if term._cc.events_registered or type(term._on) ~= "function" or type(term.fixbuf) ~= "function" then
     return
@@ -272,9 +311,6 @@ local function register_window_events(term)
   })
 end
 
--- Re-apply the Snacks-managed window-local options/vars that are lost when a
--- split window is closed and recreated (minimal style turns off number/sign
--- column, sets winhighlight, etc.), so the re-shown split matches the original.
 local function reapply_snacks_window_state(term, win)
   if not (term.opts and vim.api.nvim_win_is_valid(win)) then
     return
@@ -287,16 +323,13 @@ local function reapply_snacks_window_state(term, win)
       vim.w[win][k] = v
     end)
   end
-  -- Stacking marker so a second Snacks split can equalize against this one.
   pcall(function()
     vim.w[win].snacks_win = { id = term.id, position = term.opts.position }
   end)
 end
 
----Hide the terminal window without disturbing the cursor anchor.
----@param term table Snacks terminal instance
 local function cc_hide(term)
-  if not cc_is_visible(term) then
+  if not is_pane_visible(term) then
     return
   end
   local logger = require("claudecode.logger")
@@ -309,24 +342,30 @@ local function cc_hide(term)
       end
       vim.api.nvim_win_set_config(win, { hide = true })
       set_backdrop_hidden(term, true)
-      -- Neovim does not auto-leave a config-hidden window; step out of it.
       if vim.api.nvim_get_current_win() == win then
         pcall(vim.cmd, "wincmd p")
       end
     elseif term._cc and term._cc.orig_hide then
-      -- Pre-0.10 float: no config-hide available, fall back to Snacks (cursor
-      -- drift is not avoidable on these versions). Recreate as a float on show.
       logger.debug("terminal", "Snacks hide: pre-0.10 float via Snacks (drift unavoidable)")
       term._cc.kind = "float"
       term._cc.orig_hide(term)
     end
   else
-    -- Split: close the window, keep the buffer + job alive. pcall so closing the
-    -- LAST window (E444) is a harmless no-op instead of a throw; only forget the
-    -- window on a successful close so state stays consistent.
     logger.debug("terminal", "Snacks hide: closing split window")
     if term._cc then
       term._cc.kind = "split"
+    end
+    for _, sess in ipairs(sessions) do
+      if sess.buf and vim.api.nvim_buf_is_valid(sess.buf) and vim.bo and vim.bo[sess.buf] then
+        local ok_bh, bh = pcall(function()
+          return vim.bo[sess.buf].bufhidden
+        end)
+        if ok_bh and bh ~= "hide" then
+          pcall(function()
+            vim.bo[sess.buf].bufhidden = "hide"
+          end)
+        end
+      end
     end
     if pcall(vim.api.nvim_win_close, win, false) then
       term.win = nil
@@ -334,11 +373,6 @@ local function cc_hide(term)
   end
 end
 
----Show the terminal window, recreating splits the native way.
----@param term table Snacks terminal instance
----@param focus boolean Whether to focus the terminal and enter insert mode
----@param config table Effective terminal config (split_side, split_width_percentage)
----@return boolean shown
 local function cc_show(term, focus, config)
   if not (term and term.buf and vim.api.nvim_buf_is_valid(term.buf)) then
     return false
@@ -346,11 +380,15 @@ local function cc_show(term, focus, config)
   local logger = require("claudecode.logger")
   local win = term.win
 
-  -- Config-hidden float -> just un-hide it.
+  -- Config-hidden float -> un-hide it and sync its buffer if active tab changed while hidden.
   if win and vim.api.nvim_win_is_valid(win) and win_is_config_hidden(win) then
     logger.debug("terminal", "Snacks show: un-hiding config-hidden float")
     vim.api.nvim_win_set_config(win, { hide = false })
     set_backdrop_hidden(term, false)
+    if vim.api.nvim_win_get_buf(win) ~= term.buf then
+      tabs.set_win_buf(win, term.buf, { ignore_bufenter = true })
+    end
+    apply_pane_winbar(config)
     if focus then
       vim.api.nvim_set_current_win(win)
       maybe_start_insert(term, config)
@@ -358,8 +396,12 @@ local function cc_show(term, focus, config)
     return true
   end
 
-  -- Already visible -> optionally focus.
-  if cc_is_visible(term) then
+  -- Already visible -> sync buffer if needed, apply winbar, optionally focus.
+  if is_pane_visible(term) then
+    if vim.api.nvim_win_get_buf(term.win) ~= term.buf then
+      tabs.set_win_buf(term.win, term.buf, { ignore_bufenter = true })
+    end
+    apply_pane_winbar(config)
     if focus then
       vim.api.nvim_set_current_win(term.win)
       maybe_start_insert(term, config)
@@ -367,13 +409,8 @@ local function cc_show(term, focus, config)
     return true
   end
 
-  -- Window is fully gone. Recreate it honoring the configured Snacks position:
-  --   * float / any non-split position -> let Snacks re-create it (it owns the
-  --     geometry); recreating it as a plain split would change its kind.
-  --   * left/right -> vertical split, top/bottom -> horizontal split. Recreated
-  --     natively (the drift-free path), sized from the resolved Snacks opts.
   local win_opts = (config and config.snacks_win_opts) or {}
-  local position = win_opts.position or (config and config.split_side) or "right"
+  local position = win_opts.position or (term.opts and term.opts.position) or (config and config.split_side) or "right"
   local is_native_split = position == "left" or position == "right" or position == "top" or position == "bottom"
   if (not is_native_split or (term._cc and term._cc.kind == "float")) and term._cc and term._cc.orig_show then
     logger.debug("terminal", "Snacks show: re-creating via Snacks (position=" .. tostring(position) .. ")")
@@ -381,7 +418,6 @@ local function cc_show(term, focus, config)
     if focus or win_opts.enter ~= nil then
       term._cc.orig_show(term)
     else
-      -- In Snacks, opts.enter = false skips both entering the window and its queued insert.
       local snacks_opts = term.opts or {}
       local entered = snacks_opts.enter
       snacks_opts.enter = false
@@ -391,7 +427,11 @@ local function cc_show(term, focus, config)
         error(err, 0)
       end
     end
+    if term.win and vim.api.nvim_win_is_valid(term.win) and vim.api.nvim_win_get_buf(term.win) ~= term.buf then
+      tabs.set_win_buf(term.win, term.buf, { ignore_bufenter = true })
+    end
     remember_backdrop(term)
+    apply_pane_winbar(config)
     if focus and term.win and vim.api.nvim_win_is_valid(term.win) then
       vim.api.nvim_set_current_win(term.win)
       maybe_start_insert(term, config)
@@ -400,7 +440,6 @@ local function cc_show(term, focus, config)
   end
 
   local original_win = vim.api.nvim_get_current_win()
-  -- Read before the split and the swap, whose autocmds can close Claude, and that clears `term.buf`.
   local term_buf = term.buf
   local horizontal = position == "top" or position == "bottom"
   local lead = (position == "top" or position == "left") and "topleft " or "botright "
@@ -416,8 +455,7 @@ local function cc_show(term, focus, config)
     vim.cmd(lead .. width .. "vsplit")
     new_win = vim.api.nvim_get_current_win()
   end
-  -- Set term.win before nvim_win_set_buf so Snacks' fixbuf BufWinEnter autocmd
-  -- (if still registered) sees a valid window and does not self-delete.
+
   term.win = new_win
   local placed
   if focus then
@@ -426,9 +464,6 @@ local function cc_show(term, focus, config)
     placed = utils.win_set_buf_in_split(new_win, term_buf, { ignore_bufenter = true })
   end
   if not placed then
-    -- A BufLeave autocmd of the user's closed the split, wiped the terminal's buffer or closed Claude, so nothing
-    -- shows. The terminal stays hidden, or is gone when its buffer is gone. Nothing is logged. Without focus, the
-    -- cursor goes back to the window it was in, as after a show, unless that autocmd closed it.
     term.win = nil
     if not focus and vim.api.nvim_win_is_valid(original_win) then
       vim.api.nvim_set_current_win(original_win)
@@ -436,10 +471,11 @@ local function cc_show(term, focus, config)
     return false
   end
   if not horizontal then
-    vim.api.nvim_win_set_height(new_win, vim.o.lines) -- full height for vertical splits, like native
+    vim.api.nvim_win_set_height(new_win, vim.o.lines)
   end
   term.closed = false
   reapply_snacks_window_state(term, new_win)
+  apply_pane_winbar(config)
   if term.adopted then
     register_window_events(term)
   end
@@ -451,24 +487,14 @@ local function cc_show(term, focus, config)
   return true
 end
 
----State stashed on a patched Snacks terminal instance.
----@class ClaudeCodeSnacksPatch
----@field orig_hide fun(self: table) Snacks' original Win:hide
----@field orig_show fun(self: table) Snacks' original Win:show
----@field orig_toggle fun(self: table) Snacks' original Win:toggle
----@field config table Effective terminal config captured at open time
----@field kind? "float"|"split" Window kind recorded at hide time
----@field closing? boolean Set by close(), so the job's exit status is not reported as a failure
-
--- Monkeypatch the Snacks terminal instance so hide/show/toggle -- including any
--- the user wires to Snacks keymaps (e.g. self:hide() in snacks_win_opts.keys) --
--- use the anchor-preserving paths above instead of Snacks' destroy+recreate.
 local function patch_instance(term, config)
   term._cc = {
     orig_hide = term.hide,
     orig_show = term.show,
     orig_toggle = term.toggle,
+    orig_close = term.close,
     config = config,
+    ignore_close = false,
   }
   function term:hide()
     cc_hide(self)
@@ -479,57 +505,234 @@ local function patch_instance(term, config)
     return self
   end
   function term:toggle()
-    if cc_is_visible(self) then
+    if is_pane_visible(self) then
       cc_hide(self)
     else
       cc_show(self, true, self._cc and self._cc.config)
     end
     return self
   end
+  function term:close(close_opts)
+    if self._cc and self._cc.ignore_close then
+      return self
+    end
+    if self._cc and type(self._cc.orig_close) == "function" then
+      return self._cc.orig_close(self, close_opts)
+    end
+    return self
+  end
 end
 
----Forgets the tracked terminal when its Claude has exited and `auto_close` applies. An entry must start a new Claude
----then instead of showing it. The TermClose handler of setup_terminal_events forgets it too, but a TermClose autocmd
----that calls the plugin can run first (autocmds run in definition order), and an instance that an earlier copy of this
----module started has only that copy's handler, which clears only that copy's `terminal`. The close that the handler
----scheduled wipes the buffer later. Nothing is wiped here: a wipe while Neovim dispatches TermClose would delete the
----buffer-local autocmds that remain for that event.
-local function forget_ended_terminal()
-  if not (terminal and terminal:buf_valid()) then
+---Remove session at `idx`, swapping an adjacent session into `pane` if others remain,
+---or closing `pane` if it was the last session.
+---@param idx integer
+---@param opts? { close_pane_if_last?: boolean, delete_buf?: boolean, config?: table }
+local function remove_session_at(idx, opts)
+  opts = opts or {}
+  local sess = sessions[idx]
+  if not sess then
     return
   end
-  local started_with = terminal._cc and terminal._cc.config
-  if started_with and started_with.auto_close and owned.job_ended(terminal.buf) then
-    terminal = nil
+
+  local was_active = (idx == active_idx)
+  local pane_visible = pane ~= nil and is_pane_visible(pane)
+  local win_showing_this = pane_visible and vim.api.nvim_win_get_buf(pane.win) == sess.buf
+
+  table.remove(sessions, idx)
+  if #sessions == 0 then
+    active_idx = nil
+  elseif idx < (active_idx or 1) then
+    active_idx = active_idx - 1
+  elseif was_active then
+    active_idx = math.min(idx, #sessions)
+  else
+    active_idx = math.min(active_idx or 1, #sessions)
+  end
+
+  if #sessions > 0 then
+    local next_sess = active_session()
+    if pane and next_sess and vim.api.nvim_buf_is_valid(next_sess.buf) then
+      -- Update pane.buf BEFORE swapping so Snacks' fixbuf() accepts the buffer switch.
+      pane.buf = next_sess.buf
+      pane.scratch_buf = next_sess.buf
+      if win_showing_this then
+        tabs.set_win_buf(pane.win, next_sess.buf, { ignore_bufenter = true })
+      end
+    end
+    if opts.delete_buf then
+      safe_delete_non_last_buf(sess.buf)
+    end
+    apply_pane_winbar(opts.config)
+  else
+    local closing_pane = pane
+    pane = nil
+    if opts.close_pane_if_last and closing_pane then
+      if closing_pane._cc then
+        closing_pane._cc.ignore_close = false
+      end
+      if closing_pane.buf == sess.buf and opts.delete_buf then
+        pcall(function()
+          closing_pane:close({ buf = true })
+        end)
+      else
+        pcall(function()
+          closing_pane:close()
+        end)
+      end
+    end
+    if opts.delete_buf and sess.buf and vim.api.nvim_buf_is_valid(sess.buf) then
+      pcall(vim.api.nvim_buf_delete, sess.buf, { force = true })
+    end
   end
 end
 
----The config of an adopted terminal: the config that the entry passes, except that `auto_close` is what the terminal
----started with, when the buffer says (an older version does not write it, so the entry's config decides).
----@param buf number
----@param config table|nil
----@return table
+local function handle_session_exited(sess, config)
+  local idx = find_session_index_by_buf(sess.buf)
+  if not idx or sessions[idx] ~= sess then
+    return
+  end
+  if sess.auto_close then
+    remove_session_at(idx, {
+      close_pane_if_last = true,
+      delete_buf = true,
+      config = config,
+    })
+  else
+    apply_pane_winbar(config)
+  end
+end
+
+local function attach_session_autocmds(sess, config, add_winenter_insert, snacks_term)
+  if not (sess.buf and vim.api.nvim_buf_is_valid(sess.buf)) then
+    return
+  end
+
+  local function on_term_close()
+    local logger = require("claudecode.logger")
+    local stopped_elsewhere = vim.api.nvim_buf_is_valid(sess.buf) and not vim.b[sess.buf][OWNED_MARK]
+    local status = vim.v and vim.v.event and vim.v.event.status or 0
+    if status ~= 0 and not sess.closing and not stopped_elsewhere then
+      logger.error("terminal", "Claude exited with code " .. tostring(status) .. ".\nCheck for any errors.")
+    end
+    local idx = find_session_index_by_buf(sess.buf)
+    if sess.auto_close and idx and sessions[idx] == sess and #sessions == 1 then
+      -- Forget synchronously so a close/open before vim.schedule runs sees no active terminal,
+      -- while deferring the buffer wipe so remaining TermClose handlers on this buffer still run.
+      local closing_pane = pane
+      local closing_buf = sess.buf
+      table.remove(sessions, idx)
+      active_idx = nil
+      pane = nil
+      vim.schedule(function()
+        if closing_pane then
+          if closing_pane._cc then
+            closing_pane._cc.ignore_close = false
+          end
+          pcall(function()
+            closing_pane:close({ buf = true })
+          end)
+        end
+        if closing_buf and vim.api.nvim_buf_is_valid(closing_buf) then
+          pcall(vim.api.nvim_buf_delete, closing_buf, { force = true })
+        end
+        if vim.cmd and vim.cmd.checktime then
+          pcall(vim.cmd.checktime)
+        end
+      end)
+      return
+    end
+    vim.schedule(function()
+      handle_session_exited(sess, config)
+      if vim.cmd and vim.cmd.checktime then
+        pcall(vim.cmd.checktime)
+      end
+    end)
+  end
+
+  local function on_buf_wipeout()
+    local logger = require("claudecode.logger")
+    logger.debug("terminal", "Terminal buffer wiped:", sess.buf)
+    local idx = find_session_index_by_buf(sess.buf)
+    if idx and sessions[idx] == sess then
+      remove_session_at(idx, {
+        close_pane_if_last = false,
+        delete_buf = false,
+        config = config,
+      })
+    end
+  end
+
+  if snacks_term and type(snacks_term.on) == "function" then
+    if sess.auto_close then
+      snacks_term:on("TermClose", on_term_close, { buf = true })
+    end
+    snacks_term:on("BufWipeout", on_buf_wipeout, { buf = true })
+    return
+  end
+
+  if not (vim.api.nvim_create_augroup and vim.api.nvim_create_autocmd) then
+    return
+  end
+  local group = vim.api.nvim_create_augroup("ClaudeCodeSnacksSession", { clear = false })
+  if vim.api.nvim_clear_autocmds then
+    vim.api.nvim_clear_autocmds({ group = group, buffer = sess.buf })
+  end
+
+  if sess.auto_close then
+    vim.api.nvim_create_autocmd("TermClose", {
+      group = group,
+      buffer = sess.buf,
+      once = true,
+      callback = on_term_close,
+    })
+  end
+
+  vim.api.nvim_create_autocmd("BufWipeout", {
+    group = group,
+    buffer = sess.buf,
+    once = true,
+    callback = on_buf_wipeout,
+  })
+
+  if add_winenter_insert and config and config.auto_insert ~= false then
+    vim.api.nvim_create_autocmd("WinEnter", {
+      group = group,
+      buffer = sess.buf,
+      callback = function()
+        if pane and pane.win and vim.api.nvim_get_current_win() == pane.win and pane.buf == sess.buf then
+          maybe_start_insert(pane, config)
+        end
+      end,
+    })
+  end
+end
+
+local function prune_ended_sessions()
+  for i = #sessions, 1, -1 do
+    local sess = sessions[i]
+    if not (sess.buf and vim.api.nvim_buf_is_valid(sess.buf)) then
+      remove_session_at(i, { close_pane_if_last = false, delete_buf = false })
+    elseif sess.auto_close and owned.job_ended(sess.buf) then
+      -- Forget without wiping synchronously (TermClose autocmds may still be running).
+      remove_session_at(i, { close_pane_if_last = false, delete_buf = false })
+    end
+  end
+end
+
 local function adopted_config(buf, config)
   local merged = {}
   for key, value in pairs(config or {}) do
     merged[key] = value
   end
-  local started_with = vim.b[buf][AUTO_CLOSE_VAR]
+  local started_with = vim.b[buf] and vim.b[buf][AUTO_CLOSE_VAR]
   if started_with ~= nil then
     merged.auto_close = started_with
   end
   return merged
 end
 
----The backdrop of a float, as Snacks made it for the first start: the window that the buffer variable names, if it is
----still one window below the float, with a buffer of filetype snacks_win_backdrop. Another Snacks float can have a
----backdrop at the same z-index, so the variable decides. The returned table has what the cc_* functions use of a Snacks
----backdrop (`win`) and what Snacks' own close calls (`close`).
----@param win number|nil The float
----@param buf number The terminal buffer
----@return table|nil backdrop
 local function find_backdrop(win, buf)
-  local backdrop = vim.b[buf][BACKDROP_VAR]
+  local backdrop = vim.b[buf] and vim.b[buf][BACKDROP_VAR]
   if not (win and backdrop and vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_is_valid(backdrop)) then
     return nil
   end
@@ -555,15 +758,10 @@ local function find_backdrop(win, buf)
   }
 end
 
----The window that an adoption takes for the terminal's: a window that shows the buffer and that Snacks made for it (it
----carries the `snacks_win` marker, which a window shown by `nvim_win_set_buf` does not, such as the copy that a diff tab
----shows). A marked window of the current tab comes first, then a marked one of another tab (as an instance that
----`snacks` started tracks the window that it showed, in whichever tab), then an unmarked one of the current tab (a split
----that an older version re-created). An unmarked window of another tab is a copy and counts for nothing. Later entries
----keep the window that the instance tracks, so a hide and a show never mistake a copy for the terminal's window.
----@param buf number
----@return number|nil win
 local function find_window(buf)
+  if not (vim.api.nvim_get_current_tabpage and vim.fn and vim.fn.win_findbuf) then
+    return nil
+  end
   local tab = vim.api.nvim_get_current_tabpage()
   local best, best_rank
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
@@ -577,108 +775,134 @@ local function find_window(buf)
   return best
 end
 
----The options of the Snacks window that wraps an adopted terminal. The window options are what the terminal started
----with, from its buffer variable (the entry's config decides for an older version, which wrote none), and the keys are
----the entry's, as at a start: a key holds a function, which a buffer variable cannot keep.
----@param buf number
----@param config table|nil
----@return table win_opts
 local function wrapper_options(buf, config)
   local built = build_opts(config or {}, {}, true).win
-  local stored = vim.b[buf][WINDOW_VAR]
+  local stored = vim.b[buf] and vim.b[buf][WINDOW_VAR]
   local win_opts
   if type(stored) == "table" then
     win_opts = plain(stored)
   else
-    -- An older version stored nothing. Snacks.terminal.open gives a split the winbar below.
     win_opts = plain(built)
     win_opts.wo = win_opts.wo or {}
-    win_opts.wo.winbar = win_opts.position == "float" and "" or "1: %{get(b:, 'term_title', '')}"
+    if tabs.should_show_winbar(math.max(1, #sessions), config) then
+      win_opts.wo.winbar = tabs.WINBAR_EXPR
+    else
+      win_opts.wo.winbar = win_opts.position == "float" and "" or "1: %{get(b:, 'term_title', '')}"
+    end
   end
   win_opts.keys = built.keys
-  -- The anchor of a float that is relative to a window. Without one, Snacks takes the window that is current when it
-  -- creates the wrapper, so keep the stored one while it exists, and drop one that is gone (the window closed).
   if win_opts.win ~= nil and not (type(win_opts.win) == "number" and vim.api.nvim_win_is_valid(win_opts.win)) then
     win_opts.win = nil
   end
   win_opts.buf, win_opts.show = buf, false
-  -- The terminal style gives the keys of a Snacks terminal (q hides it). Without it, the generic `q = "close"` would
-  -- wipe the buffer and stop Claude.
   win_opts.style = "terminal"
   return win_opts
 end
 
----A Snacks instance for the Claude that an earlier copy of this module started (before a reload). The Claude buffer
----keeps its mark, but Snacks.terminal.list() cannot hand out its instance: Snacks keys an instance by its command,
----directory, env and count, and clears the key when any buffer with that key is wiped, so it can lose a running Claude.
----So this wraps the buffer in a new Snacks window with the window options that the terminal started with, and shows no
----window of its own. A split or a float then comes back the way it started. The keys of the buffer close over the
----instance that started the Claude, and a hide or a show on the wrapper would leave that one with a stale window, so
----the wrapper maps its own keys over them, once an entry brings the config that has the user's keys.
----@param buf number
----@param config table|nil
----@return table instance
 local function wrap_terminal(buf, config)
   local instance = Snacks.win(wrapper_options(buf, config))
-  -- The style sets a filetype, and the stored window options can hold `bo` too (a start of this version stores the `bo` of
-  -- its instance, and an older version's options are built from the config). The buffer has its own filetype already,
-  -- and Snacks sets `bo` on the buffer again on every VimResized, which would fire FileType again. So the reset runs
-  -- right after the constructor.
   instance.opts.bo = {}
-  -- Snacks sets `buf` when it shows an instance. This one shows no window of its own, so set it here. Snacks wipes the
-  -- buffer of a scratch instance when it closes, and this terminal buffer was started by Snacks.terminal.
   instance.buf, instance.scratch_buf = buf, buf
   patch_instance(instance, adopted_config(buf, config))
   instance.adopted = true
   instance._cc.configless = config == nil
   instance.win = find_window(buf)
   instance.backdrop = find_backdrop(instance.win, buf)
-  -- Only an entry with a config knows the user's keys, and only a hide or a show needs the maps of the wrapper. A map
-  -- without the config would turn on a key that the user turned off (Snacks never removes a map), so the entry that
-  -- brings a config maps them (upgrade_wrapper).
-  if config then
+  if config and type(instance.map) == "function" then
     instance:map()
   end
   return instance
 end
 
----Gives an adopted instance that an entry without a config wrapped the options that a config brings: the keys (the
----style's and the user's, mapped now), and the window options of a terminal that an older version started.
----@param instance table
----@param config table
 local function upgrade_wrapper(instance, config)
   local fresh = Snacks.win(wrapper_options(instance.buf, config))
   fresh.opts.bo = {}
   instance.opts, instance.keys = fresh.opts, fresh.keys
   instance._cc.configless = false
-  instance:map()
+  if type(instance.map) == "function" then
+    instance:map()
+  end
 end
 
----Forgets a tracked terminal whose Claude exited. When no terminal is tracked then, tracks the Claude that an earlier
----copy of this module started (before a reload): its buffer keeps its mark, and a live job shows that it still runs. A
----window may or may not show it.
----@param config table|nil The config of the entry, when it has one
-local function adopt_existing_terminal(config)
-  -- The entry's config first: an older version wrote no auto_close, and forget_ended_terminal needs the entry's.
-  if config and terminal and terminal.adopted and terminal:buf_valid() then
-    terminal._cc.config = adopted_config(terminal.buf, config)
-    if terminal._cc.configless then
-      upgrade_wrapper(terminal, config)
+local function adopt_existing_terminals(config)
+  if config and pane and pane.adopted and pane.buf and vim.api.nvim_buf_is_valid(pane.buf) then
+    local merged_adopted = adopted_config(pane.buf, config)
+    pane._cc.config = merged_adopted
+    for _, sess in ipairs(sessions) do
+      if sess.buf == pane.buf then
+        sess.auto_close = merged_adopted.auto_close and true or false
+      end
+    end
+    if pane._cc.configless then
+      upgrade_wrapper(pane, config)
     end
   end
-  forget_ended_terminal()
-  if terminal and terminal:buf_valid() then
+  prune_ended_sessions()
+  if #sessions > 0 and pane then
     return
   end
-  -- A terminal gets its mark only after its start succeeded, so the one that M.open is starting is not adopted here.
   if not is_available() then
     return
   end
-  local buf = owned.find(OWNED_MARK)
-  if buf then
-    terminal = wrap_terminal(buf, config)
-    require("claudecode.logger").debug("terminal", "Recovered existing Claude terminal in buffer", buf)
+  local bufs = owned.find_all(OWNED_MARK)
+  if #bufs == 0 then
+    return
   end
+
+  local max_id = next_session_id - 1
+  local chosen_idx = 1
+  local chosen_win = nil
+
+  for i, buf in ipairs(bufs) do
+    local stored_id = vim.b[buf] and vim.b[buf].claudecode_session_id
+    local id = type(stored_id) == "number" and stored_id or (max_id + 1)
+    if id > max_id then
+      max_id = id
+    end
+    local stored_name = vim.b[buf] and vim.b[buf].claudecode_session_name
+    local custom_name = vim.b[buf] and vim.b[buf].claudecode_session_custom_name == true
+    local name = tabs.sanitize_name(stored_name) or "Claude"
+    local started_auto_close = vim.b[buf] and vim.b[buf][AUTO_CLOSE_VAR]
+    local ac
+    if started_auto_close ~= nil then
+      ac = started_auto_close and true or false
+    else
+      ac = config and config.auto_close and true or false
+    end
+
+    ---@type SnacksSession
+    local sess = {
+      id = id,
+      buf = buf,
+      name = name,
+      custom_name = custom_name,
+      cmd_args = nil,
+      auto_close = ac,
+      job_started_at = nil,
+      created_at = os.time(),
+      closing = false,
+    }
+    table.insert(sessions, sess)
+    attach_session_autocmds(sess, config or stored_config or {}, false)
+    tabs.setup_buffer_keymaps(buf, config or stored_config)
+
+    if not chosen_win then
+      local w = find_window(buf)
+      if w then
+        chosen_win = w
+        chosen_idx = i
+      end
+    end
+  end
+
+  next_session_id = max_id + 1
+  active_idx = chosen_idx
+  local act = sessions[active_idx]
+  pane = wrap_terminal(act.buf, config)
+  if pane.win then
+    apply_pane_winbar(config)
+  end
+  require("claudecode.logger").debug("terminal", "Recovered", #sessions, "existing Snacks Claude terminal(s)")
 end
 
 ---Stops a Claude that the native provider, or a pane provider (`rex`, `ghostty`), started before a reload. The provider
@@ -686,7 +910,7 @@ end
 ---@return boolean waited Whether it stopped a native Claude or waited on a saved pane, closed or not. Both waits run
 ---scheduled callbacks, and an open() among them can have started a snacks Claude.
 local function stop_native_terminal()
-  local waited_on_pane = pane.stop_saved("snacks")
+  local waited_on_pane = pane_provider.stop_saved("snacks")
   if not owned.stop_other(owned.NATIVE_MARK, "native") then
     return waited_on_pane
   end
@@ -697,54 +921,19 @@ local function stop_native_terminal()
   return true
 end
 
-function M.setup()
-  -- No specific setup needed for Snacks provider
-end
-
----Open a terminal using Snacks.nvim
----@param cmd_string string
----@param env_table table
----@param config ClaudeCodeTerminalConfig
----@param focus boolean?
-function M.open(cmd_string, env_table, config, focus)
-  if not is_available() then
-    vim.notify("Snacks.nvim terminal provider selected but Snacks.terminal not available.", vim.log.levels.ERROR)
-    return
-  end
-
-  focus = utils.normalize_focus(focus)
-
-  adopt_existing_terminal(config)
-
-  if terminal and terminal:buf_valid() then
-    -- Reuse the existing terminal. Route through cc_show so a hidden terminal is
-    -- restored without Snacks destroying+recreating the window (which would climb
-    -- Claude's cursor -- #240/#183). cc_show honors config.auto_insert (#232).
-    cc_show(terminal, focus, config)
-    return
-  end
-
-  -- A BufEnter or TermOpen autocmd can call open while Snacks.terminal.open runs below. That start is the one this
-  -- open would begin, so a second start would run a second Claude that nothing tracks.
+local function start_first_session(cmd_string, env_table, config, focus, session_opts)
+  session_opts = session_opts or {}
   if starting then
-    return
+    return nil
   end
 
-  -- The stop waits for the job to exit, which runs scheduled callbacks. An open() among them starts Claude, and this
-  -- open shows it.
-  if stop_native_terminal() and terminal and terminal:buf_valid() then
-    cc_show(terminal, focus, config)
-    return
+  if stop_native_terminal() and pane and #sessions > 0 then
+    cc_show(pane, focus, config)
+    return active_session()
   end
 
   local opts = build_opts(config, env_table, focus)
-  -- Pass an argv list (not a string) so Snacks spawns Claude via termopen()
-  -- without a shell. A shell would glob-expand bracketed model aliases like
-  -- "opus[1m]" (e.g. zsh aborts with "no matches found"). parse_command keeps
-  -- quoted arguments intact and expands a leading "~". Mirrors native.
   local cmd = utils.parse_command(cmd_string)
-  -- Snacks shows its window before it calls termopen, and termopen raises for a
-  -- command that is not executable. Capture the instance so that window can be closed.
   local shown_instance
   local user_on_buf = opts.win.on_buf
   opts.win.on_buf = function(instance)
@@ -753,43 +942,83 @@ function M.open(cmd_string, env_table, config, focus)
       user_on_buf(instance)
     end
   end
+
   starting = true
   local opened, open_result = pcall(Snacks.terminal.open, cmd, opts)
   starting = false
+
   local term_instance = opened and open_result or nil
-  -- When errors are silenced, termopen returns -1 instead of raising and leaves a plain buffer.
   local started = term_instance
     and term_instance:buf_valid()
     and vim.api.nvim_buf_get_option(term_instance.buf, "buftype") == "terminal"
+
   if started then
-    setup_terminal_events(term_instance, config)
+    local buf = term_instance.buf
+    if vim.bo and vim.bo[buf] then
+      pcall(function()
+        vim.bo[buf].bufhidden = "hide"
+        if config.tabs and config.tabs.enabled ~= false and config.tabs.unlist_buffers == true then
+          vim.bo[buf].buflisted = false
+        end
+      end)
+    end
+
     patch_instance(term_instance, config)
-    term_instance._cc.job_started_at = vim.loop.hrtime()
-    vim.b[term_instance.buf][OWNED_MARK] = true
-    vim.b[term_instance.buf][AUTO_CLOSE_VAR] = config.auto_close and true or false
-    -- The resolved options of the instance (the terminal style, position, size, window options), not the ones passed.
+    local now_hr = vim.loop and vim.loop.hrtime and vim.loop.hrtime() or nil
+    term_instance._cc.job_started_at = now_hr
+
+    local sess_id = next_session_id
+    next_session_id = next_session_id + 1
+    local explicit_name = tabs.sanitize_name(session_opts.name)
+    local sess_name = explicit_name or tabs.default_session_name(session_opts.cmd_args)
+    local is_custom_name = explicit_name ~= nil
+
+    ---@type SnacksSession
+    local sess = {
+      id = sess_id,
+      buf = buf,
+      name = sess_name,
+      custom_name = is_custom_name,
+      cmd_args = session_opts.cmd_args,
+      auto_close = config.auto_close and true or false,
+      job_started_at = now_hr,
+      created_at = os.time(),
+      closing = false,
+    }
+
+    vim.b[buf][OWNED_MARK] = true
+    vim.b[buf][AUTO_CLOSE_VAR] = sess.auto_close
+    vim.b[buf].claudecode_session_id = sess.id
+    vim.b[buf].claudecode_session_name = sess.name
+    vim.b[buf].claudecode_session_custom_name = sess.custom_name
+
     local window = plain(term_instance.opts or opts.win)
-    -- `keys` holds a table that mixes list and map keys, which a buffer variable cannot keep (E5100), and the wrapper
-    -- builds its own keys. `plain` has dropped the functions already, and the wrapper resets `bo` after its constructor.
     window.keys = nil
-    -- Only a float that is relative to a window has an anchor. The wrapper keeps it while that window exists.
     if window.relative ~= "win" then
       window.win = nil
     end
-    -- A table that mixes list and map keys cannot be stored. The adoption then uses the entry's config.
     pcall(function()
-      vim.b[term_instance.buf][WINDOW_VAR] = window
+      vim.b[buf][WINDOW_VAR] = window
     end)
+
+    pane = term_instance
+    table.insert(sessions, sess)
+    active_idx = #sessions
     remember_backdrop(term_instance)
-    if not focus then
-      -- Snacks keeps these opts for every later show.
+
+    if not focus and term_instance.opts then
       term_instance.opts.enter = (config.snacks_win_opts or {}).enter
     end
-    -- Snacks.terminal.open has already fired FileType, so a <C-z> mapping that a user's handler set stays.
-    utils.map_terminal_suspend(term_instance.buf)
-    terminal = term_instance
+
+    attach_session_autocmds(sess, config, false, term_instance)
+    utils.map_terminal_suspend(buf)
+    if config.tabs and config.tabs.enabled ~= false and config.tabs.keymaps == true then
+      tabs.setup_buffer_keymaps(buf, config)
+    end
+    apply_pane_winbar(config)
+    return sess
   else
-    terminal = nil
+    pane = nil
     local logger = require("claudecode.logger")
     local error_details = {}
     if not opened then
@@ -819,66 +1048,487 @@ function M.open(cmd_string, env_table, config, focus)
       cmd_string
     )
     vim.notify(error_msg, vim.log.levels.ERROR)
-    -- env values can be user secrets, so the log names only the env keys.
-    local env_keys = vim.tbl_keys(opts.env or {})
+    local env_keys = vim.tbl_keys and vim.tbl_keys(opts.env or {}) or {}
     table.sort(env_keys)
     logger.debug("terminal", error_msg .. ", opts=" .. vim.inspect(vim.tbl_extend("force", opts, { env = env_keys })))
+    return nil
   end
 end
 
----Close the terminal
-function M.close()
-  if not is_available() then
-    return
+local function start_additional_session(cmd_string, env_table, config, focus, session_opts)
+  session_opts = session_opts or {}
+  if starting then
+    return nil
   end
-  adopt_existing_terminal()
-  if not (terminal and terminal:buf_valid()) then
-    -- A Claude that the other provider started before a reload runs on, and nothing else stops it.
-    stop_native_terminal()
-    return
-  end
-  local closing = terminal
-  local closing_bufnr = closing.buf
-  local jobid = vim.bo[closing_bufnr].channel
-  -- The wait below runs scheduled callbacks. An open() among them must start a new terminal, not reuse this one.
-  terminal = nil
 
-  -- Snacks wipes the buffer on close. Deleting a terminal buffer while a write to its job is pending hangs
-  -- Neovim (neovim/neovim#42508), so stop the job first and wait for TermClose. The wait runs the event loop.
-  -- A job that reads its input, like Claude, takes the pending writes there and exits. A job that stopped
-  -- reading (for example `yes`, or `cat` after a large multi-line send) keeps them pending, the wait times
-  -- out, and Neovim can still hang once the buffer is wiped. This code does not prevent that.
-  -- An exited Claude (auto_close = false) has nothing to wait for.
-  if jobid > 0 and vim.fn.jobwait({ jobid }, 0)[1] == -1 then
-    closing._cc.closing = true
-    -- The wait for the exec below runs scheduled callbacks while the job still runs, and an open() among them must not
-    -- adopt this terminal by its mark. The TermClose handler of the instance that started this Claude cannot see
-    -- `closing` on an adopted one. Without the mark it does not report the stop as a failure.
-    vim.b[closing_bufnr][OWNED_MARK] = nil
+  -- Ensure the shared pane window is visible before spawning so termopen inherits the exact pane geometry.
+  if not is_pane_visible(pane) then
+    if not cc_show(pane, focus, config) then
+      return nil
+    end
+  end
+
+  local win = pane and pane.win
+  if not (win and vim.api.nvim_win_is_valid(win)) then
+    vim.notify("Failed to open new Claude session: Claude window is unavailable.", vim.log.levels.ERROR)
+    return nil
+  end
+
+  local prev_buf = pane.buf
+  if prev_buf and vim.api.nvim_buf_is_valid(prev_buf) and vim.bo and vim.bo[prev_buf] then
+    pcall(function()
+      vim.bo[prev_buf].bufhidden = "hide"
+    end)
+  end
+
+  local new_buf = vim.api.nvim_create_buf(false, false)
+  vim.bo[new_buf].bufhidden = "hide"
+  vim.bo[new_buf].buflisted = false
+  vim.b[new_buf][OWNED_MARK] = true
+  vim.b[new_buf][AUTO_CLOSE_VAR] = config.auto_close and true or false
+
+  local sess_id = next_session_id
+  next_session_id = next_session_id + 1
+  local explicit_name = tabs.sanitize_name(session_opts.name)
+  local sess_name = explicit_name or tabs.default_session_name(session_opts.cmd_args)
+  local is_custom_name = explicit_name ~= nil
+
+  vim.b[new_buf].claudecode_session_id = sess_id
+  vim.b[new_buf].claudecode_session_name = sess_name
+  vim.b[new_buf].claudecode_session_custom_name = is_custom_name
+
+  -- Update pane.buf BEFORE swapping so Snacks' fixbuf() accepts the new buffer.
+  pane.buf = new_buf
+  pane.scratch_buf = new_buf
+  local swapped, swap_err = tabs.set_win_buf(win, new_buf, { ignore_bufenter = true })
+  if not swapped then
+    pane.buf = prev_buf
+    pane.scratch_buf = prev_buf
+    safe_delete_non_last_buf(new_buf)
+    vim.notify("Failed to open new Claude session: " .. tostring(swap_err), vim.log.levels.ERROR)
+    return nil
+  end
+
+  local argv = utils.parse_command(cmd_string)
+  starting = true
+  local started, termopen_result = false, "Buffer deleted before termopen ran."
+  if vim.api.nvim_buf_is_valid(new_buf) then
+    vim.api.nvim_buf_call(new_buf, function()
+      started, termopen_result = pcall(vim.fn.termopen, argv, {
+        env = env_table,
+        cwd = config.cwd,
+      })
+    end)
+  end
+  starting = false
+
+  local failure = nil
+  if not started then
+    failure = " " .. tostring(termopen_result)
+  elseif termopen_result <= 0 then
+    failure = ""
+  elseif not vim.api.nvim_buf_is_valid(new_buf) then
+    failure = " Buffer deleted after termopen started."
+  end
+
+  if failure then
+    vim.notify("Failed to open new Claude session." .. failure, vim.log.levels.ERROR)
+    pane.buf = prev_buf
+    pane.scratch_buf = prev_buf
+    if prev_buf and vim.api.nvim_buf_is_valid(prev_buf) and vim.api.nvim_win_is_valid(win) then
+      tabs.set_win_buf(win, prev_buf, { ignore_bufenter = true })
+    end
+    if vim.api.nvim_buf_is_valid(new_buf) then
+      vim.b[new_buf][OWNED_MARK] = nil
+      safe_delete_non_last_buf(new_buf)
+    end
+    apply_pane_winbar(config)
+    return nil
+  end
+
+  vim.bo[new_buf].bufhidden = "hide"
+  vim.bo[new_buf].buflisted = false
+
+  local built_bo = (build_opts(config, env_table, focus).win or {}).bo or {}
+  for k, v in pairs(built_bo) do
+    pcall(function()
+      vim.bo[new_buf][k] = v
+    end)
+  end
+
+  if prev_buf and vim.api.nvim_buf_is_valid(prev_buf) then
+    if vim.b[prev_buf][WINDOW_VAR] ~= nil then
+      pcall(function()
+        vim.b[new_buf][WINDOW_VAR] = vim.b[prev_buf][WINDOW_VAR]
+      end)
+    end
+    if vim.b[prev_buf][BACKDROP_VAR] ~= nil then
+      vim.b[new_buf][BACKDROP_VAR] = vim.b[prev_buf][BACKDROP_VAR]
+    end
+  end
+
+  local now_hr = vim.loop and vim.loop.hrtime and vim.loop.hrtime() or nil
+  ---@type SnacksSession
+  local sess = {
+    id = sess_id,
+    buf = new_buf,
+    name = sess_name,
+    custom_name = is_custom_name,
+    cmd_args = session_opts.cmd_args,
+    auto_close = config.auto_close and true or false,
+    job_started_at = now_hr,
+    created_at = os.time(),
+    closing = false,
+  }
+
+  table.insert(sessions, sess)
+  active_idx = #sessions
+  if pane._cc then
+    pane._cc.config = config
+    pane._cc.job_started_at = now_hr
+  end
+
+  if type(pane.map) == "function" then
+    pcall(pane.map, pane)
+  end
+  utils.map_terminal_suspend(new_buf)
+  if config.tabs and config.tabs.enabled ~= false and config.tabs.keymaps == true then
+    tabs.setup_buffer_keymaps(new_buf, config)
+  end
+  attach_session_autocmds(sess, config, true, nil)
+  apply_pane_winbar(config)
+
+  if focus and vim.api.nvim_win_is_valid(win) then
+    vim.api.nvim_set_current_win(win)
+    maybe_start_insert(pane, config)
+  end
+
+  return sess
+end
+
+function M.setup(term_config)
+  stored_config = term_config
+end
+
+---Open or focus the active Claude session (or spawn Session 1 if none exists).
+---@param cmd_string string
+---@param env_table table
+---@param config ClaudeCodeTerminalConfig
+---@param focus boolean?
+function M.open(cmd_string, env_table, config, focus)
+  if not is_available() then
+    vim.notify("Snacks.nvim terminal provider selected but Snacks.terminal not available.", vim.log.levels.ERROR)
+    return
+  end
+
+  focus = utils.normalize_focus(focus)
+  adopt_existing_terminals(config)
+
+  local act = active_session()
+  if pane and act and vim.api.nvim_buf_is_valid(act.buf) then
+    pane.buf = act.buf
+    pane.scratch_buf = act.buf
+    cc_show(pane, focus, config)
+    return
+  end
+
+  start_first_session(cmd_string, env_table, config, focus, nil)
+end
+
+---Spawn a new Claude session tab in the shared Snacks pane.
+---@param cmd_string string
+---@param env_table table
+---@param config ClaudeCodeTerminalConfig
+---@param opts table|nil
+---@return ClaudeCodeSessionInfo|nil
+function M.new_session(cmd_string, env_table, config, opts)
+  if not is_available() then
+    vim.notify("Snacks.nvim terminal provider selected but Snacks.terminal not available.", vim.log.levels.ERROR)
+    return nil
+  end
+
+  opts = opts or {}
+  local focus = utils.normalize_focus(opts.focus)
+  adopt_existing_terminals(config)
+
+  local sess
+  if #sessions == 0 or not pane then
+    sess = start_first_session(cmd_string, env_table, config, focus, opts)
+  else
+    sess = start_additional_session(cmd_string, env_table, config, focus, opts)
+  end
+
+  if not sess then
+    return nil
+  end
+  return session_to_info(sess, active_idx)
+end
+
+---Close the specified session (default: active session).
+---@param index integer|nil
+---@return boolean
+function M.close_session(index)
+  if not is_available() then
+    return false
+  end
+  adopt_existing_terminals()
+  if #sessions == 0 or not pane then
+    stop_native_terminal()
+    return false
+  end
+
+  local idx = index or active_idx
+  if not idx or idx < 1 or idx > #sessions then
+    return false
+  end
+
+  local sess = sessions[idx]
+  local closing_bufnr = sess.buf
+  local jobid = (
+    vim.api.nvim_buf_is_valid(closing_bufnr)
+    and vim.bo
+    and vim.bo[closing_bufnr]
+    and vim.bo[closing_bufnr].channel
+  ) or 0
+  local is_last = (#sessions == 1)
+  local closing_pane = is_last and pane or nil
+  sess.closing = true
+
+  -- Remove from session list & switch pane to adjacent session BEFORE waiting on jobstop.
+  remove_session_at(idx, {
+    close_pane_if_last = false,
+    delete_buf = false,
+    config = stored_config,
+  })
+
+  if jobid > 0 and vim.fn and vim.fn.jobwait and vim.fn.jobwait({ jobid }, 0)[1] == -1 then
+    if closing_pane and closing_pane._cc then
+      closing_pane._cc.closing = true
+    end
+    if vim.api.nvim_buf_is_valid(closing_bufnr) then
+      vim.b[closing_bufnr][OWNED_MARK] = nil
+    end
     local exited = false
-    vim.api.nvim_create_autocmd("TermClose", {
-      buffer = closing_bufnr,
-      once = true,
-      callback = function()
-        exited = true
-      end,
-    })
-    -- A close of a young job waits for its child to run exec: see owned.wait_for_exec.
-    if owned.is_young(closing._cc.job_started_at) then
+    if vim.api.nvim_create_autocmd and vim.api.nvim_buf_is_valid(closing_bufnr) then
+      vim.api.nvim_create_autocmd("TermClose", {
+        buffer = closing_bufnr,
+        once = true,
+        callback = function()
+          exited = true
+        end,
+      })
+    end
+    if owned.is_young(sess.job_started_at) then
       owned.wait_for_exec(jobid)
     end
     vim.fn.jobstop(jobid)
-    -- The auto_close handler or a user's TermClose autocmd can wipe the buffer first.
     vim.wait(1000, function()
       return exited or not vim.api.nvim_buf_is_valid(closing_bufnr)
     end, 10)
   end
-  if closing:buf_valid() then
-    closing:close()
+
+  if is_last then
+    if closing_pane then
+      if closing_pane._cc then
+        closing_pane._cc.ignore_close = false
+      end
+      if closing_pane:buf_valid() then
+        closing_pane:close()
+      end
+    end
+    if vim.api.nvim_buf_is_valid(closing_bufnr) then
+      pcall(vim.api.nvim_buf_delete, closing_bufnr, { force = true })
+    end
+  else
+    safe_delete_non_last_buf(closing_bufnr)
+    apply_pane_winbar(stored_config)
+  end
+
+  return true
+end
+
+---@param id integer
+---@return boolean
+function M.close_session_by_id(id)
+  adopt_existing_terminals()
+  local idx = find_session_index_by_id(id)
+  if not idx then
+    return false
+  end
+  return M.close_session(idx)
+end
+
+---Close the active session (closes pane if it was the last session).
+function M.close()
+  M.close_session(nil)
+end
+
+---Close all open Claude sessions and tear down the Snacks pane.
+function M.close_all()
+  if not is_available() then
+    return
+  end
+  adopt_existing_terminals()
+  while #sessions > 0 do
+    if not M.close_session(#sessions) then
+      break
+    end
   end
 end
 
----Simple toggle: always show/hide terminal regardless of focus
+---Switch to 1-based session tab `index`.
+---@param index integer
+---@param config table|nil
+---@param opts table|nil { focus?: boolean, preserve_mode?: boolean, enter_insert?: boolean }
+---@return boolean
+function M.switch_session(index, config, opts)
+  if not is_available() then
+    return false
+  end
+  adopt_existing_terminals(config)
+  if type(index) ~= "number" or index < 1 or index > #sessions or not pane then
+    return false
+  end
+
+  opts = opts or {}
+  local cfg = effective_cfg(config)
+
+  -- Check visibility & mode BEFORE updating pane.buf / active_idx.
+  local was_visible = is_pane_visible(pane)
+  local was_in_pane = was_visible and (vim.api.nvim_get_current_win() == pane.win)
+  local cur_mode = (vim.api.nvim_get_mode and vim.api.nvim_get_mode().mode) or "n"
+
+  active_idx = index
+  local target = sessions[active_idx]
+  if not (target and target.buf and vim.api.nvim_buf_is_valid(target.buf)) then
+    return false
+  end
+
+  pane.buf = target.buf
+  pane.scratch_buf = target.buf
+
+  if was_visible then
+    tabs.set_win_buf(pane.win, target.buf, { ignore_bufenter = true })
+    apply_pane_winbar(cfg)
+    if opts.focus ~= false then
+      if not was_in_pane then
+        vim.api.nvim_set_current_win(pane.win)
+      end
+      local want_insert = cfg.auto_insert ~= false
+        and (
+          opts.enter_insert == true
+          or (not was_in_pane and not opts.preserve_mode)
+          or (opts.preserve_mode and was_in_pane and cur_mode == "t")
+        )
+      if want_insert then
+        maybe_start_insert(pane, cfg)
+      end
+    end
+  else
+    cc_show(pane, opts.focus ~= false, cfg)
+  end
+
+  return true
+end
+
+---@param id integer
+---@param config table|nil
+---@param opts table|nil
+---@return boolean
+function M.switch_session_by_id(id, config, opts)
+  adopt_existing_terminals(config)
+  local idx = find_session_index_by_id(id)
+  if not idx then
+    return false
+  end
+  return M.switch_session(idx, config, opts)
+end
+
+---@param config table|nil
+---@param opts table|nil
+---@return boolean
+function M.next_session(config, opts)
+  adopt_existing_terminals(config)
+  if #sessions == 0 then
+    return false
+  end
+  local cur = active_idx or 1
+  local next_idx = (cur % #sessions) + 1
+  return M.switch_session(next_idx, config, opts)
+end
+
+---@param config table|nil
+---@param opts table|nil
+---@return boolean
+function M.prev_session(config, opts)
+  adopt_existing_terminals(config)
+  if #sessions == 0 then
+    return false
+  end
+  local cur = active_idx or 1
+  local prev_idx = ((cur - 2) % #sessions) + 1
+  return M.switch_session(prev_idx, config, opts)
+end
+
+---@param index integer|nil
+---@param new_name string|nil
+---@return boolean
+function M.rename_session(index, new_name)
+  adopt_existing_terminals()
+  local idx = index or active_idx
+  if not idx or not sessions[idx] then
+    return false
+  end
+  local sess = sessions[idx]
+  local cleaned = tabs.sanitize_name(new_name)
+  if cleaned then
+    sess.name = cleaned
+    sess.custom_name = true
+  else
+    sess.name = tabs.default_session_name(sess.cmd_args)
+    sess.custom_name = false
+  end
+  if sess.buf and vim.api.nvim_buf_is_valid(sess.buf) then
+    vim.b[sess.buf].claudecode_session_name = sess.name
+    vim.b[sess.buf].claudecode_session_custom_name = sess.custom_name
+  end
+  apply_pane_winbar(stored_config)
+  return true
+end
+
+---@return ClaudeCodeSessionInfo[]
+function M.list_sessions()
+  adopt_existing_terminals()
+  local result = {}
+  for i, sess in ipairs(sessions) do
+    table.insert(result, session_to_info(sess, i))
+  end
+  return result
+end
+
+---@return ClaudeCodeSessionInfo|nil
+function M.get_active_session()
+  adopt_existing_terminals()
+  local act = active_session()
+  if not act then
+    return nil
+  end
+  return session_to_info(act, active_idx)
+end
+
+---@return number[]
+function M.get_all_bufnrs()
+  adopt_existing_terminals()
+  local bufs = {}
+  for _, sess in ipairs(sessions) do
+    if sess.buf and vim.api.nvim_buf_is_valid(sess.buf) and not owned.job_ended(sess.buf) then
+      table.insert(bufs, sess.buf)
+    end
+  end
+  return bufs
+end
+
+---Simple toggle: always show/hide terminal regardless of focus.
 ---@param cmd_string string
 ---@param env_table table
 ---@param config table
@@ -889,15 +1539,18 @@ function M.simple_toggle(cmd_string, env_table, config)
   end
 
   local logger = require("claudecode.logger")
+  adopt_existing_terminals(config)
 
-  adopt_existing_terminal(config)
-  if terminal and terminal:buf_valid() then
-    if cc_is_visible(terminal) then
+  local act = active_session()
+  if pane and act and vim.api.nvim_buf_is_valid(act.buf) then
+    pane.buf = act.buf
+    pane.scratch_buf = act.buf
+    if is_pane_visible(pane) then
       logger.debug("terminal", "Simple toggle: hiding visible terminal")
-      cc_hide(terminal)
+      cc_hide(pane)
     else
       logger.debug("terminal", "Simple toggle: showing hidden terminal")
-      cc_show(terminal, true, config)
+      cc_show(pane, true, config)
     end
   else
     logger.debug("terminal", "Simple toggle: creating new terminal")
@@ -905,7 +1558,7 @@ function M.simple_toggle(cmd_string, env_table, config)
   end
 end
 
----Smart focus toggle: switches to terminal if not focused, hides if currently focused
+---Smart focus toggle: switches to terminal if not focused, hides if currently focused.
 ---@param cmd_string string
 ---@param env_table table
 ---@param config table
@@ -916,22 +1569,22 @@ function M.focus_toggle(cmd_string, env_table, config)
   end
 
   local logger = require("claudecode.logger")
+  adopt_existing_terminals(config)
 
-  adopt_existing_terminal(config)
-  if terminal and terminal:buf_valid() then
-    if not cc_is_visible(terminal) then
-      -- Terminal exists but is hidden -> show and focus it.
+  local act = active_session()
+  if pane and act and vim.api.nvim_buf_is_valid(act.buf) then
+    pane.buf = act.buf
+    pane.scratch_buf = act.buf
+    if not is_pane_visible(pane) then
       logger.debug("terminal", "Focus toggle: showing hidden terminal")
-      cc_show(terminal, true, config)
-    elseif terminal.win == vim.api.nvim_get_current_win() then
-      -- You're IN it -> hide it.
+      cc_show(pane, true, config)
+    elseif pane.win == vim.api.nvim_get_current_win() then
       logger.debug("terminal", "Focus toggle: hiding terminal (currently focused)")
-      cc_hide(terminal)
+      cc_hide(pane)
     else
-      -- Visible but not focused -> focus it.
       logger.debug("terminal", "Focus toggle: focusing terminal")
-      vim.api.nvim_set_current_win(terminal.win)
-      maybe_start_insert(terminal, config)
+      vim.api.nvim_set_current_win(pane.win)
+      maybe_start_insert(pane, config)
     end
   else
     logger.debug("terminal", "Focus toggle: creating new terminal")
@@ -939,7 +1592,6 @@ function M.focus_toggle(cmd_string, env_table, config)
   end
 end
 
----Legacy toggle function for backward compatibility (defaults to simple_toggle)
 ---@param cmd_string string
 ---@param env_table table
 ---@param config table
@@ -947,43 +1599,46 @@ function M.toggle(cmd_string, env_table, config)
   M.simple_toggle(cmd_string, env_table, config)
 end
 
----Get the active terminal buffer number
 ---@return number?
 function M.get_active_bufnr()
-  adopt_existing_terminal()
-  if terminal and terminal:buf_valid() and terminal.buf then
-    if vim.api.nvim_buf_is_valid(terminal.buf) then
-      return terminal.buf
-    end
+  adopt_existing_terminals()
+  local act = active_session()
+  if act and act.buf and vim.api.nvim_buf_is_valid(act.buf) and not owned.job_ended(act.buf) then
+    return act.buf
   end
   return nil
 end
 
----Hide the terminal when it is a visible float, so that it does not cover a diff. A split stays as it is: a
----diff makes room for it. With `tab`, a float in another tab stays too.
----@param tab number? Hide the float only when it is in this tab. Any tab when nil.
----@return boolean hidden Whether a float was hidden
+---@param tab number?
+---@return boolean hidden
 function M.hide_float(tab)
-  if not (terminal and terminal:buf_valid() and cc_is_visible(terminal) and win_is_floating(terminal.win)) then
+  if not (pane and pane:buf_valid() and is_pane_visible(pane) and win_is_floating(pane.win)) then
     return false
   end
-  if tab ~= nil and vim.api.nvim_win_get_tabpage(terminal.win) ~= tab then
+  if tab ~= nil and vim.api.nvim_win_get_tabpage(pane.win) ~= tab then
     return false
   end
-  cc_hide(terminal)
+  cc_hide(pane)
   return true
 end
 
----Is the terminal provider available?
 ---@return boolean
 function M.is_available()
   return is_available()
 end
 
----For testing purposes
----@return table? terminal The terminal instance, or nil
+---@return table? terminal
 function M._get_terminal_for_test()
-  return terminal
+  return pane
+end
+
+---@return table
+function M._get_sessions_for_test()
+  return {
+    sessions = sessions,
+    active_idx = active_idx,
+    pane = pane,
+  }
 end
 
 ---@type ClaudeCodeTerminalProvider

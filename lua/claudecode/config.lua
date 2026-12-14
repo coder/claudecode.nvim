@@ -51,6 +51,19 @@ M.defaults = {
     provider_opts = {
       external_terminal_cmd = nil,
     },
+    tabs = {
+      enabled = true,
+      show_winbar = true,
+      show_when_single = false,
+      show_close_button = true,
+      show_new_button = true,
+      show_index = true,
+      max_name_length = 18,
+      keymaps = false,
+      unlist_buffers = false,
+      use_term_title = true,
+      route_mentions_to_active = true,
+    },
   },
 }
 
@@ -94,6 +107,34 @@ function M.validate(config)
           "terminal.provider_opts.external_terminal_cmd must contain '%s' placeholder for the Claude command"
         )
       end
+    end
+  end
+
+  -- Validate terminal.tabs if present
+  if config.terminal.tabs ~= nil then
+    assert(type(config.terminal.tabs) == "table", "terminal.tabs must be a table")
+    local bool_keys = {
+      "enabled",
+      "show_winbar",
+      "show_when_single",
+      "show_close_button",
+      "show_new_button",
+      "show_index",
+      "keymaps",
+      "unlist_buffers",
+      "use_term_title",
+      "route_mentions_to_active",
+    }
+    for _, key in ipairs(bool_keys) do
+      if config.terminal.tabs[key] ~= nil then
+        assert(type(config.terminal.tabs[key]) == "boolean", "terminal.tabs." .. key .. " must be a boolean")
+      end
+    end
+    if config.terminal.tabs.max_name_length ~= nil then
+      assert(
+        type(config.terminal.tabs.max_name_length) == "number" and config.terminal.tabs.max_name_length >= 2,
+        "terminal.tabs.max_name_length must be a number >= 2"
+      )
     end
   end
 

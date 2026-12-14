@@ -360,6 +360,13 @@ function M.register_handlers()
     ["notifications/initialized"] = function(client, params) -- Added handler for initialized notification
     end,
 
+    ["ide_connected"] = function(client, params)
+      if type(params) == "table" and type(params.pid) == "number" then
+        client.pid = params.pid
+        logger.debug("server", "Client", client.id, "reported PID:", params.pid)
+      end
+    end,
+
     ["prompts/list"] = function(client, params) -- Added handler for prompts/list
       return {
         prompts = {}, -- This will be encoded as an empty JSON array
@@ -471,6 +478,37 @@ function M.send_response(client, id, result, error_data)
 
   local json_response = vim.json.encode(response)
   tcp_server.send_to_client(M.state.server, client.id, json_response)
+  return true
+end
+
+---Send a JSON-RPC notification to a specific connected client by ID.
+---@param client_id string Target client ID
+---@param method string The method name
+---@param params table|nil The parameters to send
+---@param on_written fun(written: integer)|nil Optional completion callback called with 1 on success or 0 on error
+---@return boolean dispatched Whether the connected client took the message
+function M.send_to_client_id(client_id, method, params, on_written)
+  if not M.state.server or type(client_id) ~= "string" then
+    return false
+  end
+  local client = M.state.server.clients and M.state.server.clients[client_id]
+  if not client or client.state ~= "connected" then
+    return false
+  end
+
+  local message = {
+    jsonrpc = "2.0",
+    method = method,
+    params = params or vim.empty_dict(),
+  }
+  local json_message = vim.json.encode(message)
+  local cb = nil
+  if on_written then
+    cb = function(err)
+      on_written(err and 0 or 1)
+    end
+  end
+  tcp_server.send_to_client(M.state.server, client_id, json_message, cb)
   return true
 end
 
