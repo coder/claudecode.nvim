@@ -11,9 +11,9 @@ site lua/claudecode/init.lua: terminal.open({}, cmd_args) @ function M._create_c
 site lua/claudecode/init.lua: terminal.simple_toggle() @ function M._ensure_terminal_visible_if_connected()
 site lua/claudecode/init.lua: terminal.simple_toggle({}, cmd_args) @ function M._create_commands()
 == lua/claudecode/terminal.lua
-file lua/claudecode/terminal.lua 214c2c381785b73b
+file lua/claudecode/terminal.lua 7f922c66dee5783c
 block load_provider          6054d44a8928401c
-block get_provider           34a77e8a8b7851a1
+block get_provider           83070108fc5a7ef2
 block ensure_visible         14c1de4d02f650ed
 block term_open              6e952d7deb8ce28e
 block term_close             7dd2149a13205124
