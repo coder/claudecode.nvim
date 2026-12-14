@@ -12,7 +12,7 @@
 ## Build, Test, and Development Commands
 
 - Setup (one time): install [mise](https://mise.jdx.dev), then `mise install && mise run setup` to provision the toolchain and build the Lua test rocks. Activate mise in your shell (`eval "$(mise activate bash)"` in your rc) so bare tools like `busted`/`nvim` are on PATH; otherwise prefix with `mise exec --`. Run `mise tasks` to list all tasks.
-- `mise run check`: Syntax checks + `luacheck` on `lua/` and `tests/`.
+- `mise run check`: Syntax checks, `luacheck` on `lua/` and `tests/`, and the static proofs of the verify skill (`.agents/skills/verify-claudecode-nvim/scripts/proof-static.sh`).
 - `mise run format`: Format the tree with treefmt.
 - `mise run test`: Run Busted tests with coverage (outputs `luacov.stats.out`; `.luacov` limits it to `lua/claudecode/` and `plugin/`) in a random order. It prints the seed, and `BUSTED_SEED=<seed> mise run test` repeats that order. A test registered inside a `pairs()` loop fails the run (`tests/helpers/test_order.lua`, loaded by `.busted` through `tests/helpers/busted_helper.lua`).
 - `mise run clean`: Remove coverage artifacts.
@@ -53,7 +53,7 @@
 ## Commit & Pull Request Guidelines
 
 - Commits: Use Conventional Commits (e.g., `feat:`, `fix:`, `docs:`, `test:`, `chore:`). Keep messages imperative and scoped.
-- PRs: include a clear description, linked issues, repro steps, and tests. Update docs (`README.md`, `ARCHITECTURE.md`, or `DEVELOPMENT.md`) when behavior changes.
+- PRs: include a clear description, linked issues, repro steps, and tests. Update docs (`README.md`, `ARCHITECTURE.md`, or `DEVELOPMENT.md`) when behavior changes, and `PROTOCOL.md` for protocol changes.
 - Pre-flight: run `mise run all` (format, lint, test). Attach screenshots or terminal recordings for UX-visible changes (diff flows, terminal behavior).
 
 ## Security & Configuration Tips

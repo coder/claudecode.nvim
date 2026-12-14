@@ -28,7 +28,7 @@ claudecode.nvim - A Neovim plugin that implements the same WebSocket-based MCP p
 - `mise run test` - Run all tests using busted with coverage
 - `mise run check` - Check Lua syntax and run luacheck
 - `mise run format` - Format code with treefmt
-- `mise run clean` - Remove generated test files
+- `mise run clean` - Remove generated coverage files
 - `mise tasks` - List available tasks
 
 ### Development with mise
@@ -178,7 +178,6 @@ claudecode.nvim implements the official VS Code extension's tools except `execut
 Run `mise run test` to verify MCP compliance:
 
 - **Tool Format Validation**: All tools return proper MCP structure
-- **Schema Compliance**: JSON schemas validated against VS Code specs
 - **Integration Testing**: End-to-end MCP message flow verification
 
 ## Testing Architecture
@@ -277,9 +276,6 @@ Enable detailed authentication logging by setting:
 ```lua
 require("claudecode").setup({
   log_level = "debug",  -- Shows auth token generation, validation, and failures
-  diff_opts = {
-    keep_terminal_focus = true,  -- If true, moves focus back to terminal after diff opens
-  },
 })
 ```
 
@@ -355,7 +351,7 @@ Log levels for authentication events:
 
 ### Integration Support
 
-- Terminal integration supports both snacks.nvim and native Neovim terminal
+- Terminal integration supports the providers under "Terminal Integration Options" above
 - Compatible with popular file explorers (nvim-tree, oil.nvim, neo-tree, mini.files)
 - Visual selection tracking across different selection modes
 
@@ -377,7 +373,7 @@ Run `mise run all` before committing: CI runs the same formatting, lint and test
 
 **Adding New Integrations** (file explorers, terminals, etc.):
 
-1. **Implement Integration**: Add support in relevant modules (e.g., `lua/claudecode/tools/`)
+1. **Implement Integration**: Add support in relevant modules (file explorers in `lua/claudecode/integrations.lua`, terminals in `lua/claudecode/terminal/`)
 2. **Create Fixture Configuration**: Add a complete Neovim config in `fixtures/[integration-name]/`, so the integration can be tested by hand
 3. **Test Integration**: Use fixture to verify functionality with `vv [integration-name]`
 4. **Update Documentation**: Add integration to fixtures list and relevant tool documentation
