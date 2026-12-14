@@ -373,7 +373,9 @@ Run `mise run all` before committing: CI runs the same formatting, lint and test
 
 **Adding New Integrations** (file explorers, terminals, etc.):
 
-1. **Implement Integration**: Add support in relevant modules (file explorers in `lua/claudecode/integrations.lua`, terminals in `lua/claudecode/terminal/`)
+1. **Implement Integration**: Add support in relevant modules. Each one names its filetypes or provider names in several places:
+   - File explorer: the extractor in `lua/claudecode/integrations.lua` and `get_tree_state` in `lua/claudecode/visual_commands.lua`; the filetype in both `is_tree_buffer` lists in `lua/claudecode/init.lua`, so `:ClaudeCodeTreeAdd` routes to it; and in the window skip lists in `lua/claudecode/diff.lua` and `lua/claudecode/tools/open_file.lua`, so diffs and `openFile` never open in the explorer's window
+   - Terminal provider: the module in `lua/claudecode/terminal/`, its name in the provider check of `terminal.setup` (`lua/claudecode/terminal.lua`), in `ClaudeCodeTerminalProviderName` (`lua/claudecode/types.lua`) and in `lua/claudecode/health.lua`; a pane provider also goes in `PANE_PROVIDERS` (`lua/claudecode/terminal/pane.lua`)
 2. **Create Fixture Configuration**: Add a complete Neovim config in `fixtures/[integration-name]/`, so the integration can be tested by hand
 3. **Test Integration**: Use fixture to verify functionality with `vv [integration-name]`
 4. **Update Documentation**: Add integration to fixtures list and relevant tool documentation
