@@ -27,7 +27,7 @@ The dispatcher requires these 7 callable fields on a custom table provider [term
 - `simple_toggle(cmd_string, env_table, effective_config)` [terminal/native.lua:M.simple_toggle]
 - `focus_toggle(cmd_string, env_table, effective_config)` [terminal/native.lua:M.focus_toggle]
 - `get_active_bufnr() -> bufnr|nil`. `external` and `none` always return `nil` [terminal/external.lua:M.get_active_bufnr]
-- `is_available() -> boolean`. `rex` needs `REX_SESSION`, `REX_BLOCK` and `rex` on `PATH`. `ghostty` needs macOS, `TERM_PROGRAM=ghostty` and `osascript` [terminal/rex.lua:backend.available] [terminal/ghostty.lua:backend.available]. `native`, `external`, and `none` always return `true` [terminal/native.lua:M.is_available] [terminal/external.lua:M.is_available] [terminal/none.lua:M.is_available]. `snacks` tries to load snacks.nvim once, when the module loads. It checks `Snacks.terminal` again on every call [terminal/snacks.lua:M.is_available] [terminal/snacks.lua:is_available]
+- `is_available() -> boolean`. `rex` needs `REX_BLOCK` and `rex` on `PATH`; it takes the session from `REX_SESSION`, or asks `rex block inspect` for the session of `REX_BLOCK` when Rex 1.0 does not set `REX_SESSION`. `ghostty` needs macOS, `TERM_PROGRAM=ghostty` and `osascript` [terminal/rex.lua:backend.available] [terminal/ghostty.lua:backend.available]. `native`, `external`, and `none` always return `true` [terminal/native.lua:M.is_available] [terminal/external.lua:M.is_available] [terminal/none.lua:M.is_available]. `snacks` tries to load snacks.nvim once, when the module loads. It checks `Snacks.terminal` again on every call [terminal/snacks.lua:M.is_available] [terminal/snacks.lua:is_available]
 
 Optional fields (the dispatcher does not require them):
 

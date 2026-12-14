@@ -190,7 +190,7 @@ local function get_provider()
     if not warned_unavailable[defaults.provider] then
       warned_unavailable[defaults.provider] = true
       local where = defaults.provider == "rex"
-          and "Neovim does not run in Rex (REX_SESSION/REX_BLOCK unset) or `rex` is not on PATH"
+          and "Neovim does not run in Rex (REX_BLOCK unset) or `rex` is not on PATH"
         or "Neovim does not run directly in Ghostty on macOS (TERM_PROGRAM is not 'ghostty', or Neovim runs inside tmux, zellij, screen or another Neovim)"
       logger.warn(
         "terminal",
