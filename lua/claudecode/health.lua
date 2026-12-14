@@ -71,6 +71,16 @@ local function check_terminal_provider(config)
     return
   end
 
+  if provider == "auto" then
+    -- The same order as terminal.lua's get_provider.
+    for _, name in ipairs({ "rex", "ghostty" }) do
+      if require("claudecode.terminal." .. name).is_available() then
+        ok(("Terminal provider 'auto': Claude opens in a %s pane beside Neovim"):format(name))
+        return
+      end
+    end
+  end
+
   if provider == "auto" or provider == "snacks" then
     local has_snacks = pcall(require, "snacks")
     if has_snacks then
@@ -92,7 +102,7 @@ local function check_terminal_provider(config)
     if loaded and pane_provider.is_available() then
       ok(("Terminal provider '%s': Claude opens in a %s pane beside Neovim"):format(provider, provider))
     else
-      local needs = provider == "rex" and "Neovim to run in a Rex terminal (REX_SESSION, REX_BLOCK) with `rex` on PATH"
+      local needs = provider == "rex" and "Neovim to run in a Rex terminal (REX_BLOCK set) with `rex` on PATH"
         or "Neovim to run directly in Ghostty on macOS (TERM_PROGRAM=ghostty, not inside tmux, zellij, screen or another Neovim) with `osascript`"
       warn(("Terminal provider '%s' needs %s. The native terminal is used instead"):format(provider, needs))
     end

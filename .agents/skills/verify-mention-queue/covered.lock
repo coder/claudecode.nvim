@@ -1,5 +1,5 @@
 == lua/claudecode/config.lua
-file lua/claudecode/config.lua 3afb1bdeff27bfb6
+file lua/claudecode/config.lua 9497674518568233
 site lua/claudecode/config.lua: "connection_timeout must be a positive number" @ function M.validate(config)
 site lua/claudecode/config.lua: "connection_wait_delay must be a non-negative number" @ function M.validate(config)
 site lua/claudecode/config.lua: connection_timeout = 10000, @ M.defaults = {

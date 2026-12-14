@@ -175,6 +175,25 @@ describe("Config module", function()
     assert(type(config.defaults.track_selection) == "boolean")
   end)
 
+  it("should offer the default model aliases, Opus first", function()
+    local values = {}
+    for index, model in ipairs(config.defaults.models) do
+      assert.is_string(model.name)
+      values[index] = model.value
+    end
+    -- Opus stays first: picker UIs for :ClaudeCodeSelectModel preselect the first entry.
+    assert.are.same({
+      "opus",
+      "opus[1m]",
+      "sonnet",
+      "sonnet[1m]",
+      "haiku",
+      "fable",
+      "fable[1m]",
+      "default",
+    }, values)
+  end)
+
   it("should apply and validate user configuration", function()
     local user_config = {
       terminal_cmd = "toggleterm",

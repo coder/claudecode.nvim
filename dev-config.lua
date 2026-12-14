@@ -58,7 +58,8 @@ return {
     { "<leader>ad", "<cmd>ClaudeCodeDiffDeny<cr>", desc = "Deny diff" },
   },
 
-  -- Development configuration - all options shown with defaults commented out
+  -- Development configuration - `focus_after_send` is active; the other options show their defaults, commented out,
+  -- except the "Development overrides" block at the end
   ---@type PartialClaudeCodeConfig
   opts = {
     -- Server Configuration
@@ -81,10 +82,11 @@ return {
 
     -- Diff Integration
     -- diff_opts = {
-    --   layout = "horizontal", -- "vertical" or "horizontal" diff layout
-    --   open_in_new_tab = true, -- Open diff in a new tab (false = use current tab)
-    --   keep_terminal_focus = true, -- Keep focus in terminal after opening diff
-    --   hide_terminal_in_new_tab = true, -- Hide Claude terminal in the new diff tab for more review space
+    --   layout = "vertical", -- "vertical", "horizontal" or "unified" diff layout
+    --   open_in_new_tab = false, -- Open diff in a new tab (false = use current tab)
+    --   keep_terminal_focus = false, -- Keep focus in terminal after opening diff
+    --   hide_terminal_in_new_tab = false, -- Hide Claude terminal in the new diff tab for more review space
+    --   on_new_file_reject = "keep_empty", -- "keep_empty" or "close_window"
     --   auto_resize_terminal = true, -- false = own terminal width via ClaudeCodeDiffOpened/Closed User autocmds
     -- },
 
@@ -92,11 +94,14 @@ return {
     -- terminal = {
     --   split_side = "right",                     -- "left" or "right"
     --   split_width_percentage = 0.30,            -- Width as percentage (0.0 to 1.0)
-    --   diff_split_width_percentage = 0.20,       -- Optional: terminal width while a diff is open (defaults to split_width_percentage)
-    --   provider = "auto",                        -- "auto", "snacks", or "native"
+    --   diff_split_width_percentage = nil,        -- Optional: terminal width while a diff is open (defaults to split_width_percentage)
+    --   provider = "auto",                        -- "auto", "snacks", "native", "rex", "ghostty", "external", or "none"
     --   show_native_term_exit_tip = true,         -- Show exit tip for native terminal
     --   auto_close = true,                        -- Auto-close terminal after command completion
     --   snacks_win_opts = {},                     -- Opts to pass to `Snacks.terminal.open()`
+    --   provider_opts = {
+    --     external_terminal_cmd = nil,            -- Required by provider = "external", e.g. "alacritty -e %s"
+    --   },
     -- },
 
     -- Development overrides (uncomment as needed)

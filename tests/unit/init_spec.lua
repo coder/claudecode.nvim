@@ -151,6 +151,9 @@ describe("claudecode.init", function()
       getpid = function()
         return 123
       end,
+      has = function(_)
+        return 0
+      end,
       expand = function()
         return "/mock/path"
       end,

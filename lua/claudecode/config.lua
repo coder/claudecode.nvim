@@ -39,6 +39,8 @@ M.defaults = {
     { name = "Claude Sonnet (Latest)", value = "sonnet" },
     { name = "Claude Sonnet (Latest, 1M context)", value = "sonnet[1m]" },
     { name = "Claude Haiku (Latest)", value = "haiku" },
+    { name = "Claude Fable (Latest)", value = "fable" },
+    { name = "Claude Fable (Latest, 1M context)", value = "fable[1m]" },
     { name = "Default (account recommended)", value = "default" },
   },
   -- Keep a minimal terminal config here instead of requiring claudecode.terminal

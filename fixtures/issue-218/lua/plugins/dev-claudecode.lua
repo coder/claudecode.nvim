@@ -30,7 +30,8 @@ return {
   },
   ---@type PartialClaudeCodeConfig
   opts = {
-    terminal = { split_side = "left", split_width_percentage = 0.5 },
+    -- The crash needs the Claude terminal inside Neovim: "auto" would open a pane when run in Rex or Ghostty.
+    terminal = { provider = "snacks", split_side = "left", split_width_percentage = 0.5 },
     diff_opts = { open_in_new_tab = true, hide_terminal_in_new_tab = true },
   },
   config = function(_, opts)

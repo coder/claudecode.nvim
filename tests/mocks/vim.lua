@@ -1030,6 +1030,9 @@ local vim = {
     return result
   end,
 
+  -- Neovim's environment. Empty: Neovim runs in neither Rex nor Ghostty, so provider "auto" picks snacks or native.
+  env = {},
+
   g = setmetatable({}, {
     __index = function(_, key)
       return vim._vars[key]
@@ -1448,6 +1451,7 @@ vim._mock = {
     vim._namespaces = {}
     vim._next_ns_id = 1
     vim._highlights = {}
+    vim.env = {}
   end,
 }
 
