@@ -335,18 +335,43 @@ describe("multiplexer pane providers", function()
         end
       end)
 
-      it("names Neovim's block as the session while Rex cannot say, and keeps the session once Rex does", function()
+      it("starts nothing and names no session while Rex cannot say, and keeps the session once Rex does", function()
         session_lookup = nil
         rex.open("claude", {}, config, true)
-        assert.are.same({ "-s", "block:nvim", "-b", "block:nvim" }, { unpack(runs_with("split")[1].argv, 4, 7) })
+        assert.are.equal(0, #runs_with("split"))
+        for _, run in ipairs(runs) do
+          assert.is_false(has_arg(run, "-s"), joined(run))
+        end
+        assert.is_truthy(notifications[#notifications].msg:find("did not name the session of REX_BLOCK", 1, true))
 
         session_lookup = "session:looked-up"
-        assert.is_true(rex.send_text("hello", true))
-        assert.is_true(has_arg(runs_with("send")[1], "session:looked-up"))
+        rex.open("claude", {}, config, true)
+        assert.is_true(has_arg(runs_with("split")[1], "session:looked-up"))
         local asked = #lookups()
-        assert.is_true(rex.send_text("again", true))
+        assert.is_true(rex.send_text("hello", true))
         assert.are.equal(asked, #lookups())
-        assert.is_true(has_arg(runs_with("send")[2], "session:looked-up"))
+        assert.is_true(has_arg(runs_with("send")[1], "session:looked-up"))
+      end)
+
+      it("keeps a running pane, and asks Rex only for the session, while Rex cannot name it", function()
+        rex.open("claude", {}, config, true)
+        package.loaded["claudecode.terminal.rex"] = nil
+        package.loaded["claudecode.terminal.pane"] = nil
+        rex = require("claudecode.terminal.rex")
+        rex.setup(config)
+        session_lookup = nil
+        local before = #runs
+
+        rex.open("claude", {}, config, true)
+        rex.close()
+        assert.is_false(rex.send_text("hello", true))
+
+        assert.are.equal("placed", blocks["block:claude"])
+        assert.are.equal(1, #runs_with("split"))
+        for i = before + 1, #runs do
+          assert.is_false(has_arg(runs[i], "-s"), joined(runs[i]))
+        end
+        assert.are.equal(#runs - before, #lookups() - 1)
       end)
     end)
 
