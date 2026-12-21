@@ -1126,6 +1126,7 @@ opts = {
 - **Claude not connecting?** Check `:ClaudeCodeStatus` and verify lock file exists in `~/.claude/ide/` (or `$CLAUDE_CONFIG_DIR/ide/` if `CLAUDE_CONFIG_DIR` is set and not empty)
 - **Need debug logs?** Set `log_level = "debug"` in opts
 - **Terminal issues?** Try `provider = "native"` if using snacks.nvim
+- **Claude does not see tmux?** With the `native` and `snacks` providers, Claude gets an empty `$TMUX` when Neovim runs inside tmux. Otherwise it sends tmux-only escape sequences, and Neovim's terminal prints them as `52;c;<base64>` over the prompt when you copy. Set `env = { TMUX = vim.env.TMUX }` in opts to pass it on anyway.
 - **Local installation not working?** If you used `claude migrate-installer`, set `terminal_cmd = "~/.claude/local/claude"` in your config. Check `which claude` vs `ls ~/.claude/local/claude` to verify your installation type.
 - **Native binary installation not working?** If you used the alpha native binary installer, run `claude doctor` to verify installation health and use `which claude` to find the binary path. Set `terminal_cmd = "/path/to/claude"` with the detected path in your config.
 

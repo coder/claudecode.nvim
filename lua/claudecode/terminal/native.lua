@@ -211,7 +211,7 @@ local function start_terminal(cmd_string, env_table, effective_config, focus)
   local term_cmd_arg = utils.parse_command(cmd_string)
 
   local termopen_opts = {
-    env = env_table,
+    env = utils.hide_tmux(env_table),
     cwd = effective_config.cwd,
     on_exit = function(job_id, _, _)
       vim.schedule(function()

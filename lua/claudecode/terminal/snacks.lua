@@ -99,7 +99,7 @@ local function build_opts(config, env_table, focus)
     enter = false
   end
   return {
-    env = env_table,
+    env = utils.hide_tmux(env_table),
     cwd = config.cwd,
     start_insert = focus and auto_insert,
     auto_insert = auto_insert,

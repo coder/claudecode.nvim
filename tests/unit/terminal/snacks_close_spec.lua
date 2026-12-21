@@ -81,6 +81,7 @@ describe("claudecode.terminal.snacks close", function()
     }
 
     _G.vim = {
+      env = {},
       loop = {
         hrtime = function()
           return state.now

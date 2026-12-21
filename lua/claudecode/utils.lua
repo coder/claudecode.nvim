@@ -494,4 +494,17 @@ function M.resume_tool_coroutine(co, ...)
   return restore_jit(was_on, coroutine.resume(co, ...))
 end
 
+---The environment for a Claude that runs in Neovim's own terminal, with an inherited $TMUX hidden.
+---Neovim's terminal emulator reads Claude's output there, not tmux. With $TMUX set, Claude wraps sequences such as its
+---OSC 52 copy in tmux's DCS passthrough, which Neovim does not know, so it prints their payload over the prompt.
+---jobstart's `env` cannot unset a variable. Claude and tmux both read an empty $TMUX as "not inside tmux".
+---@param env_table table<string, string> Environment for the job. A TMUX in it (the user's `env` option) is kept.
+---@return table<string, string> env_table `env_table` itself outside tmux, else a copy
+function M.hide_tmux(env_table)
+  if not vim.env.TMUX then
+    return env_table
+  end
+  return vim.tbl_extend("keep", env_table, { TMUX = "" })
+end
+
 return M

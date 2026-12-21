@@ -73,6 +73,7 @@ describe("claudecode.terminal.snacks show without focus (#423)", function()
     current_win = source_win
 
     _G.vim = {
+      env = {},
       loop = {
         hrtime = function()
           return 0

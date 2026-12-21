@@ -34,6 +34,7 @@ describe("claudecode.terminal.snacks command handling", function()
     spy = require("luassert.spy")
 
     _G.vim = {
+      env = {},
       loop = {
         hrtime = function()
           return 0
@@ -176,6 +177,17 @@ describe("claudecode.terminal.snacks command handling", function()
 
     assert.is_table(captured.cmd)
     assert.are.same({ home .. "/.claude/local/claude" }, captured.cmd)
+  end)
+
+  it("hides an inherited $TMUX from Claude", function()
+    _G.vim.env.TMUX = "/tmp/tmux-1000/default,1,0"
+    _G.vim.tbl_extend = function(_, env_table, extra)
+      return { FOO = env_table.FOO, TMUX = env_table.TMUX or extra.TMUX }
+    end
+
+    snacks_provider.open("claude", { FOO = "bar" }, base_config(), true)
+
+    assert.are.same({ FOO = "bar", TMUX = "" }, captured.opts.env)
   end)
 
   describe("Ctrl-Z in terminal mode (#194)", function()
