@@ -100,6 +100,7 @@ describe("claudecode.terminal.native toggle behavior", function()
 
     -- Mock vim API with stateful behavior
     mock_vim = {
+      env = {},
       api = {
         nvim_buf_is_valid = function(bufnr)
           return mock_state.buffers[bufnr] ~= nil
@@ -549,6 +550,22 @@ describe("claudecode.terminal.native toggle behavior", function()
 
       -- Should have created terminal and have active buffer
       assert.is_not_nil(native_provider.get_active_bufnr())
+    end)
+
+    it("hides an inherited $TMUX from Claude", function()
+      mock_vim.env.TMUX = "/tmp/tmux-1000/default,1,0"
+      mock_vim.tbl_extend = function(_, env_table, extra)
+        return { TEST = env_table.TEST, TMUX = env_table.TMUX or extra.TMUX }
+      end
+      local job_env
+      mock_vim.fn.termopen = function(_, opts)
+        job_env = opts.env
+        return 12345
+      end
+
+      native_provider.open("claude", { TEST = "value" }, { split_side = "right", split_width_percentage = 0.3 })
+
+      assert.are.same({ TEST = "value", TMUX = "" }, job_env)
     end)
 
     it("should set filetype to claudecode on the terminal buffer", function()

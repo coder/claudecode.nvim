@@ -37,6 +37,7 @@ describe("claudecode.terminal.owned wait_for_exec", function()
     original_vim = _G.vim
     state = { now = 0, waits = {}, jobs = { [7] = true }, child_name = "nvim" }
     _G.vim = {
+      env = {},
       loop = {
         hrtime = function()
           return state.now

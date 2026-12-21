@@ -88,6 +88,7 @@ describe("claudecode.terminal.snacks hide/show/toggle", function()
     end)
 
     _G.vim = {
+      env = {},
       loop = {
         hrtime = function()
           return 0

@@ -148,6 +148,7 @@ describe("claudecode.terminal.snacks after a module reload", function()
     }
 
     _G.vim = {
+      env = {},
       loop = {
         hrtime = function()
           return 0

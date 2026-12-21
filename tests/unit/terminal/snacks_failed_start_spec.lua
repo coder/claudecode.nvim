@@ -108,6 +108,7 @@ describe("claudecode.terminal.snacks failed start", function()
     buffers[windows[original_win].buf].buftype = ""
 
     _G.vim = {
+      env = {},
       loop = {
         hrtime = function()
           return 0
