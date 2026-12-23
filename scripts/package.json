@@ -4,7 +4,7 @@
   "devDependencies": {
     "commonmark": "0.31.2",
     "prettier": "3.8.4",
-    "release-please": "17.9.0"
+    "release-please": "17.13.1"
   },
   "overrides": {
     "@google-automations/git-file-utils": {
